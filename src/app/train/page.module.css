@@ -1,0 +1,227 @@
+.studio {
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-primary);
+}
+
+.header {
+    height: 80px;
+    background: #FFF;
+    border-bottom: 1px solid var(--glass-border);
+    display: flex;
+    align-items: center;
+}
+
+.headerInner {
+    width: 100%;
+    padding: 0 48px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+
+.headerLeft {
+    display: flex;
+    align-items: center;
+    gap: 32px;
+}
+
+.backBtn {
+    font-size: 0.9rem;
+    color: var(--text-muted);
+    text-decoration: none;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 500;
+    transition: color 0.2s;
+}
+
+.backBtn:hover {
+    color: var(--text-primary);
+}
+
+.logo {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.logoText {
+    font-size: 1.1rem;
+    font-weight: 600;
+    letter-spacing: -0.03em;
+    color: var(--text-primary);
+}
+
+.studioLabel {
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: var(--text-muted);
+    padding: 2px 8px;
+    background: var(--bg-secondary);
+    border-radius: 4px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+}
+
+.main {
+    flex: 1;
+    display: flex;
+    overflow: hidden;
+}
+
+.sidebar {
+    width: 380px;
+    background: #FFF;
+    border-right: 1px solid var(--glass-border);
+    display: flex;
+    flex-direction: column;
+}
+
+.sidebarHeader {
+    padding: 32px 40px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 1px solid var(--glass-border);
+}
+
+.sidebarHeader h3 {
+    font-size: 0.8rem;
+    text-transform: uppercase;
+    letter-spacing: 0.12em;
+    font-weight: 700;
+    color: var(--text-muted);
+}
+
+.classContent {
+    padding: 32px 40px;
+    overflow-y: auto;
+    flex: 1;
+}
+
+.classItem {
+    margin-bottom: 40px;
+    padding-bottom: 40px;
+    border-bottom: 1px solid rgba(0, 0, 0, 0.04);
+}
+
+.classItem:last-child {
+    border-bottom: none;
+}
+
+.classInput {
+    background: transparent;
+    border: none;
+    font-weight: 600;
+    font-size: 1.15rem;
+    outline: none;
+    width: 100%;
+    font-family: var(--font-geist-sans), sans-serif;
+    color: var(--text-primary);
+    margin-bottom: 16px;
+}
+
+.actionBtn {
+    flex: 1;
+    padding: 12px 16px;
+    font-size: 0.85rem;
+    font-weight: 500;
+    background: var(--bg-secondary);
+    border: 1px solid var(--glass-border);
+    border-radius: var(--radius-md);
+    color: var(--text-secondary);
+    cursor: pointer;
+    transition: all 0.2s;
+    font-family: var(--font-sans);
+}
+
+.actionBtn:hover {
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    border-color: rgba(0, 0, 0, 0.1);
+}
+
+.viewport {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+}
+
+.videoArea {
+    flex: 1;
+    background: linear-gradient(to bottom, #F8F8F7, #F0EFED);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-bottom: 1px solid var(--glass-border);
+}
+
+.console {
+    height: 360px;
+    background: #FFF;
+    display: flex;
+    flex-direction: column;
+    border-top: 1px solid var(--glass-border);
+}
+
+.consoleHeader {
+    padding: 20px 48px;
+    border-bottom: 1px solid var(--glass-border);
+    font-size: 0.75rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    color: var(--text-muted);
+}
+
+.logs {
+    flex: 1;
+    padding: 32px 48px;
+    overflow-y: auto;
+    font-family: var(--font-mono);
+}
+
+.logLine {
+    display: flex;
+    gap: 24px;
+    margin-bottom: 16px;
+    font-size: 0.9rem;
+    line-height: 1.6;
+}
+
+.agentTag {
+    font-weight: 700;
+    color: var(--accent-primary);
+    min-width: 100px;
+    letter-spacing: 0.05em;
+    font-size: 0.7rem;
+    font-family: var(--font-pixel), monospace;
+    text-transform: uppercase;
+}
+
+.logText {
+    color: var(--text-secondary);
+    font-weight: 400;
+}
+
+.iconBtn {
+    background: var(--bg-secondary);
+    border: 1px solid var(--glass-border);
+    color: var(--text-secondary);
+    cursor: pointer;
+    padding: 8px;
+    border-radius: var(--radius-sm);
+    transition: all 0.2s;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.iconBtn:hover {
+    background: var(--accent-primary);
+    color: white;
+    border-color: var(--accent-primary);
+}
