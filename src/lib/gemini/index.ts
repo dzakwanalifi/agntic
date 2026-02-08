@@ -9,16 +9,19 @@ export {
     type PipelineResult,
 } from "./orchestrator";
 
-// Agents
+// Video Analyzer Agent
 export {
     analyzeVideoFromUri,
     analyzeVideoFromBase64,
-    analyzeVideoFile,
     uploadVideoFile,
-    type DetectedClass,
+    processVideoForTraining,
+    extractTrainingSamples,
+    type ExtractedSample,
     type VideoAnalysisResult,
+    type AgenticExtractionResult,
 } from "./agents/videoAnalyzer";
 
+// Vision Cropper Agent
 export {
     detectObjects,
     detectMultipleClasses,
@@ -30,6 +33,7 @@ export {
     type ImageQualityResult,
 } from "./agents/visionCropper";
 
+// ML Engineer Agent
 export {
     suggestHyperparameters,
     getTrainingAdvice,
@@ -39,6 +43,7 @@ export {
     type TrainingAdvice,
 } from "./agents/mlEngineer";
 
+// Deployer Agent
 export {
     validateModel,
     generateDeploymentConfig,

@@ -1,19 +1,33 @@
 import { NextRequest, NextResponse } from "next/server";
-import { analyzeVideoFromUri } from "@/lib/gemini/agents/videoAnalyzer";
+import { analyzeVideoFromUri, analyzeVideoFromBase64 } from "@/lib/gemini/agents/videoAnalyzer";
 import { updateProject, getProject } from "@/lib/firebase/firestore";
+import { gemini } from "@/lib/gemini/client";
 import type { ApiResponse, VideoAnalysisResult } from "@/types";
+import { writeFile, unlink } from "fs/promises";
+import { tmpdir } from "os";
+import { join } from "path";
+import { randomUUID } from "crypto";
 
 export const runtime = "nodejs";
 export const maxDuration = 300; // 5 minutes for video analysis
 
 export async function POST(request: NextRequest) {
+    let tempFilePath: string | null = null;
+
     try {
         const body = await request.json();
-        const { projectId, videoUrl } = body;
+        const { projectId, videoBase64, mimeType = "video/mp4" } = body;
 
         if (!projectId) {
             return NextResponse.json<ApiResponse<null>>(
                 { success: false, error: "Project ID is required" },
+                { status: 400 }
+            );
+        }
+
+        if (!videoBase64) {
+            return NextResponse.json<ApiResponse<null>>(
+                { success: false, error: "Video base64 data is required" },
                 { status: 400 }
             );
         }
@@ -27,20 +41,45 @@ export async function POST(request: NextRequest) {
             );
         }
 
-        // Use project's video URL if not provided
-        const targetVideoUrl = videoUrl || project.videoUrl;
-        if (!targetVideoUrl) {
-            return NextResponse.json<ApiResponse<null>>(
-                { success: false, error: "No video URL available" },
-                { status: 400 }
-            );
-        }
-
         // Update project status
         await updateProject(projectId, { status: "analyzing" });
 
-        // Analyze video using Gemini Interactions API
-        const result = await analyzeVideoFromUri(targetVideoUrl);
+        // Calculate size to determine upload method
+        const videoBuffer = Buffer.from(videoBase64, "base64");
+        const sizeInMB = videoBuffer.length / (1024 * 1024);
+
+        let result: VideoAnalysisResult;
+
+        if (sizeInMB < 20) {
+            // For videos < 20MB, use inline base64
+            console.log(`Video size: ${sizeInMB.toFixed(2)}MB - using inline base64`);
+            result = await analyzeVideoFromBase64(videoBase64, mimeType);
+        } else {
+            // For larger videos, use Gemini File API
+            console.log(`Video size: ${sizeInMB.toFixed(2)}MB - using File API upload`);
+
+            // Write to temp file
+            const ext = mimeType === "video/webm" ? ".webm" : ".mp4";
+            tempFilePath = join(tmpdir(), `gemini-upload-${randomUUID()}${ext}`);
+            await writeFile(tempFilePath, videoBuffer);
+
+            // Upload to Gemini File API
+            const uploadedFile = await gemini.files.upload({
+                file: tempFilePath,
+                config: { mimeType }
+            });
+
+            // Wait for processing
+            let fileInfo = uploadedFile;
+            while (fileInfo.state !== "ACTIVE") {
+                console.log("Processing video...", fileInfo.state);
+                await new Promise(resolve => setTimeout(resolve, 2000));
+                fileInfo = await gemini.files.get({ name: fileInfo.name! });
+            }
+
+            console.log("File ready:", fileInfo.uri);
+            result = await analyzeVideoFromUri(fileInfo.uri!, fileInfo.mimeType!);
+        }
 
         // Update project with classes
         await updateProject(projectId, {
@@ -75,5 +114,14 @@ export async function POST(request: NextRequest) {
             },
             { status: 500 }
         );
+    } finally {
+        // Cleanup temp file if created
+        if (tempFilePath) {
+            try {
+                await unlink(tempFilePath);
+            } catch {
+                // Ignore cleanup errors
+            }
+        }
     }
 }

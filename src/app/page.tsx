@@ -271,7 +271,8 @@ export default function Home() {
 
           <div className={styles.navLinks}>
             <Link href="/train">Studio</Link>
-            <Link href="/docs">Documentation</Link>
+            <Link href="/demo">Demo</Link>
+            <Link href="/models">Models</Link>
           </div>
 
           <Link href="/train" className="btn btn-primary">

@@ -30,6 +30,18 @@
   padding: 0;
 }
 
+/* Selection */
+::selection {
+  background: var(--accent-secondary);
+  color: white;
+}
+
+/* Focus Ring */
+:focus-visible {
+  outline: 2px solid var(--accent-secondary);
+  outline-offset: 2px;
+}
+
 html,
 body {
   /* Font Aliases - must be here to see Next.js variables on body */

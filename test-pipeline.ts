@@ -10,7 +10,7 @@ import { join } from 'path';
 import * as tf from '@tensorflow/tfjs';
 
 // Import all our backend functions
-import { analyzeVideoFile } from './src/lib/gemini/agents/videoAnalyzer';
+import { uploadVideoFile, analyzeVideoFromUri } from './src/lib/gemini/agents/videoAnalyzer';
 import { detectMultipleClasses } from './src/lib/gemini/agents/visionCropper';
 import { suggestHyperparameters, analyzeTrainingResults } from './src/lib/gemini/agents/mlEngineer';
 import { validateModel, generateDeploymentConfig } from './src/lib/gemini/agents/deployer';
@@ -88,9 +88,11 @@ async function main() {
         console.log('   ℹ️  FFmpeg WASM requires browser environment. Skipping actual extraction.');
         endStep(stepIdx);
 
-        // Step 3: Analyze video with Gemini (Files API)
-        stepIdx = startStep('Analyze video with Gemini 3 Flash (Files API)');
-        const analysisResult = await analyzeVideoFile(videoPath);
+        // Step 3: Upload and Analyze video with Gemini (Files API)
+        stepIdx = startStep('Upload and Analyze video with Gemini 3 Flash (Files API)');
+        const uploadedFile = await uploadVideoFile(videoPath, 'video/mp4');
+        console.log(`   📤 Uploaded: ${uploadedFile.name}`);
+        const analysisResult = await analyzeVideoFromUri(uploadedFile.uri, uploadedFile.mimeType);
 
         endStep(stepIdx, {
             classes: analysisResult.classes.length,

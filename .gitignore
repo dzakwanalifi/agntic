@@ -46,5 +46,18 @@ next-env.d.ts
 !tsconfig.json
 !composer.json
 !package-lock.json
+!firebase.json
+!firestore.indexes.json
+
+# Agntic Development
+test-*.js
+test-*.ts
+predict-image.ts
+training_dataset_*/
+local_model*/
+training_log.txt
+*.mp4
+*.webm
+/tmp/
 
 /.agent/*
