@@ -1,5 +1,5 @@
 import * as tf from "@tensorflow/tfjs";
-import { extractFeaturesFromBase64, getFeatureDimension, loadMobileNet } from "./mobilenet";
+import { getFeatureDimension } from "./mobilenet";
 import { initTensorFlow } from "./tensorflow";
 
 // ============================================
@@ -12,6 +12,7 @@ export interface TrainingConfig {
     learningRate: number;
     validationSplit: number;
     patience: number; // Early stopping patience
+    useAugmentation: boolean;
 }
 
 export interface TrainingSample {
@@ -38,6 +39,9 @@ export interface TrainingResult {
     };
     classes: string[];
     finalAccuracy: number;
+    perClassAccuracy: { name: string; accuracy: number; sampleCount: number }[];
+    confusionMatrix: number[][];
+    trainingTimeMs: number;
 }
 
 // Default training config
@@ -47,6 +51,7 @@ export const DEFAULT_CONFIG: TrainingConfig = {
     learningRate: 0.001,
     validationSplit: 0.2,
     patience: 5,
+    useAugmentation: false,
 };
 
 // ============================================
@@ -54,11 +59,87 @@ export const DEFAULT_CONFIG: TrainingConfig = {
 // ============================================
 
 /**
+ * Augment an image tensor with random transformations
+ */
+function augmentImage(image: tf.Tensor3D): tf.Tensor3D {
+    return tf.tidy(() => {
+        let augmented = image.cast("float32");
+
+        // Random horizontal flip (50% chance)
+        if (Math.random() > 0.5) {
+            const batched = augmented.expandDims(0) as tf.Tensor4D;
+            augmented = tf.image.flipLeftRight(batched).squeeze([0]) as tf.Tensor3D;
+        }
+
+        // Random brightness variation (+/- 20%)
+        const brightnessFactor = 0.8 + Math.random() * 0.4;
+        augmented = augmented.mul(brightnessFactor);
+
+        // Clip values
+        augmented = augmented.clipByValue(0, 255);
+
+        return augmented as tf.Tensor3D;
+    });
+}
+
+/**
+ * Extract features with optional augmentation
+ */
+async function extractFeaturesWithAugmentation(
+    base64: string,
+    useAugmentation: boolean
+): Promise<tf.Tensor1D[]> {
+    const { preprocessImage, loadMobileNet } = await import("./mobilenet");
+    const model = await loadMobileNet();
+
+    return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.crossOrigin = "anonymous";
+        img.onload = async () => {
+            try {
+                const results: tf.Tensor1D[] = [];
+                const imageTensor = tf.browser.fromPixels(img);
+
+                // Original features
+                const origPreprocessed = preprocessImage(imageTensor);
+                const origFeatures = model.predict(origPreprocessed) as tf.Tensor2D;
+                results.push(origFeatures.squeeze() as tf.Tensor1D);
+
+                origFeatures.dispose();
+                origPreprocessed.dispose();
+
+                // Augmented versions (2 extra per sample)
+                if (useAugmentation) {
+                    for (let j = 0; j < 2; j++) {
+                        const augmentedTensor = augmentImage(imageTensor);
+                        const augmentedPreprocessed = preprocessImage(augmentedTensor);
+                        const augFeatures = model.predict(augmentedPreprocessed) as tf.Tensor2D;
+                        results.push(augFeatures.squeeze() as tf.Tensor1D);
+
+                        augFeatures.dispose();
+                        augmentedPreprocessed.dispose();
+                        augmentedTensor.dispose();
+                    }
+                }
+
+                imageTensor.dispose();
+                resolve(results);
+            } catch (err) {
+                reject(err);
+            }
+        };
+        img.onerror = () => reject(new Error("Failed to load image"));
+        img.src = base64.startsWith("data:") ? base64 : `data:image/jpeg;base64,${base64}`;
+    });
+}
+
+/**
  * Prepare dataset from training samples
  * Extracts MobileNet features and creates tensors
  */
 export async function prepareDataset(
     samples: TrainingSample[],
+    useAugmentation: boolean = false,
     onProgress?: (current: number, total: number) => void
 ): Promise<{
     features: tf.Tensor2D;
@@ -66,7 +147,6 @@ export async function prepareDataset(
     classes: string[];
 }> {
     await initTensorFlow();
-    await loadMobileNet();
 
     // Get unique classes
     const classes = [...new Set(samples.map((s) => s.label))].sort();
@@ -80,9 +160,15 @@ export async function prepareDataset(
         onProgress?.(i + 1, samples.length);
 
         const sample = samples[i];
-        const features = await extractFeaturesFromBase64(sample.imageBase64);
-        featureArrays.push(features);
-        labelIndices.push(classToIndex.get(sample.label)!);
+        const extracted = await extractFeaturesWithAugmentation(sample.imageBase64, useAugmentation);
+
+        featureArrays.push(...extracted);
+
+        // Add label index for each extracted feature (original + augmented)
+        const labelIdx = classToIndex.get(sample.label)!;
+        for (let j = 0; j < extracted.length; j++) {
+            labelIndices.push(labelIdx);
+        }
     }
 
     // Stack features into 2D tensor
@@ -95,6 +181,88 @@ export async function prepareDataset(
     featureArrays.forEach((t) => t.dispose());
 
     return { features, labels, classes };
+}
+
+/**
+ * Calculate dataset quality metrics
+ * - Checks for class variety (cosine similarity within classes)
+ * - Identifies redundant samples
+ */
+export async function calculateDatasetQuality(
+    samples: TrainingSample[]
+): Promise<{
+    overallScore: number;
+    classVarieties: { name: string; variety: number; redundantCount: number }[];
+}> {
+    await initTensorFlow();
+
+    const classes = [...new Set(samples.map(s => s.label))];
+    const classResults = [];
+
+    for (const className of classes) {
+        const classSamples = samples.filter(s => s.label === className);
+        if (classSamples.length < 2) {
+            classResults.push({ name: className, variety: 1, redundantCount: 0 });
+            continue;
+        }
+
+        const { extractFeaturesFromBase64: extract } = await import("./mobilenet");
+        const featuresByClass: tf.Tensor1D[] = [];
+        for (const s of classSamples) {
+            featuresByClass.push(await extract(s.imageBase64));
+        }
+
+        const classFeatures = tf.stack(featuresByClass) as tf.Tensor2D;
+
+        // Calculate similarity matrix
+        // (N, D) x (D, N) -> (N, N)
+        const norm = tf.norm(classFeatures, 2, 1, true);
+        const normalized = classFeatures.div(norm);
+        const similarityMatrix = tf.matMul(normalized, normalized, false, true);
+        const similarityData = await similarityMatrix.data();
+
+        let redundantCount = 0;
+        const n = classSamples.length;
+
+        // Check for similarities > 0.98 (near duplicates)
+        for (let i = 0; i < n; i++) {
+            for (let j = i + 1; j < n; j++) {
+                if (similarityData[i * n + j] > 0.98) {
+                    redundantCount++;
+                }
+            }
+        }
+
+        // Variety = 1 - average similarity (excluding self)
+        let totalSim = 0;
+        for (let i = 0; i < n; i++) {
+            for (let j = 0; j < n; j++) {
+                if (i !== j) totalSim += similarityData[i * n + j];
+            }
+        }
+        const avgSim = n > 1 ? totalSim / (n * (n - 1)) : 1;
+        const variety = 1 - avgSim;
+
+        classResults.push({
+            name: className,
+            variety,
+            redundantCount
+        });
+
+        // Cleanup
+        classFeatures.dispose();
+        normalized.dispose();
+        norm.dispose();
+        similarityMatrix.dispose();
+        featuresByClass.forEach(f => f.dispose());
+    }
+
+    const overallScore = classResults.reduce((acc, c) => acc + c.variety, 0) / classResults.length;
+
+    return {
+        overallScore,
+        classVarieties: classResults
+    };
 }
 
 /**
@@ -177,6 +345,7 @@ export async function trainModel(
     onProgress?: (progress: TrainingProgress) => void,
     onFeatureProgress?: (current: number, total: number) => void
 ): Promise<TrainingResult> {
+    const trainingStartTime = Date.now();
     const finalConfig = { ...DEFAULT_CONFIG, ...config };
 
     console.log("Starting training with config:", finalConfig);
@@ -184,7 +353,7 @@ export async function trainModel(
 
     // Prepare dataset
     console.log("Extracting features...");
-    const { features, labels, classes } = await prepareDataset(samples, onFeatureProgress);
+    const { features, labels, classes } = await prepareDataset(samples, finalConfig.useAugmentation, onFeatureProgress);
 
     console.log(`Feature shape: ${features.shape}`);
     console.log(`Labels shape: ${labels.shape}`);
@@ -264,19 +433,69 @@ export async function trainModel(
         },
     });
 
-    // Cleanup
+    const trainingEndTime = Date.now();
+    const trainingTimeMs = trainingEndTime - trainingStartTime;
+
+    // Cleanup shuffled tensors, we'll re-prepare for evaluation
     shuffled.features.dispose();
     shuffled.labels.dispose();
 
     const finalAccuracy = history.valAccuracy[history.valAccuracy.length - 1] || 0;
 
+    // Calculate per-class accuracy and confusion matrix
+    console.log("Calculating per-class metrics...");
+
+    // Re-prepare dataset for evaluation (without augmentation)
+    const evalDataset = await prepareDataset(samples, false);
+    const predictions = model.predict(evalDataset.features) as tf.Tensor2D;
+    const predictedClasses = predictions.argMax(-1);
+    const actualClasses = evalDataset.labels.argMax(-1);
+
+    const predArray = await predictedClasses.data();
+    const actualArray = await actualClasses.data();
+
+    // Build confusion matrix
+    const numClasses = classes.length;
+    const confusionMatrix = Array.from({ length: numClasses }, () => Array(numClasses).fill(0));
+
+    for (let i = 0; i < samples.length; i++) {
+        confusionMatrix[actualArray[i]][predArray[i]]++;
+    }
+
+    // Calculate per-class accuracy
+    const classCounts = classes.map(() => ({ correct: 0, total: 0 }));
+    for (let i = 0; i < samples.length; i++) {
+        const actual = actualArray[i];
+        classCounts[actual].total++;
+        if (predArray[i] === actual) {
+            classCounts[actual].correct++;
+        }
+    }
+
+    const perClassAccuracy = classes.map((name, i) => ({
+        name,
+        accuracy: classCounts[i].total > 0 ? classCounts[i].correct / classCounts[i].total : 0,
+        sampleCount: classCounts[i].total
+    }));
+
+    // Cleanup evaluation tensors
+    evalDataset.features.dispose();
+    evalDataset.labels.dispose();
+    predictions.dispose();
+    predictedClasses.dispose();
+    actualClasses.dispose();
+
     console.log(`Training complete! Final validation accuracy: ${(finalAccuracy * 100).toFixed(2)}%`);
+    console.log(`Training time: ${(trainingTimeMs / 1000).toFixed(1)}s`);
 
     return {
         model,
         history,
         classes,
         finalAccuracy,
+        perClassAccuracy,
+        confusionMatrix,
+        trainingTimeMs,
     };
 }
 

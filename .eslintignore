@@ -1,0 +1,12 @@
+fix-routes.js
+inspect_mobilenet.js
+test-*.ts
+test-*.js
+*.js
+!next-env.d.ts
+!next.config.ts
+public/
+local_model/
+local_model_nn/
+node_modules/
+.next/

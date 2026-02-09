@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
+export const dynamic = "force-dynamic";
 import { analyzeVideoFromUri, analyzeVideoFromBase64 } from "@/lib/gemini/agents/videoAnalyzer";
 import { updateProject, getProject } from "@/lib/firebase/firestore";
 import { gemini } from "@/lib/gemini/client";
+import { checkRateLimit } from "@/lib/ml/limiter";
 import type { ApiResponse, VideoAnalysisResult } from "@/types";
 import { writeFile, unlink } from "fs/promises";
 import { tmpdir } from "os";
@@ -12,11 +14,23 @@ export const runtime = "nodejs";
 export const maxDuration = 300; // 5 minutes for video analysis
 
 export async function POST(request: NextRequest) {
+    // 1. Rate Limiting Check
+    const { success, error } = await checkRateLimit(request);
+    if (!success) {
+        return NextResponse.json<ApiResponse<null>>(
+            { success: false, error },
+            { status: 429 }
+        );
+    }
+
     let tempFilePath: string | null = null;
 
+
     try {
-        const body = await request.json();
-        const { projectId, videoBase64, mimeType = "video/mp4" } = body;
+        const formData = await request.formData();
+        const projectId = formData.get("projectId") as string;
+        const videoFile = formData.get("video") as File;
+        const mimeType = videoFile.type || "video/mp4";
 
         if (!projectId) {
             return NextResponse.json<ApiResponse<null>>(
@@ -25,12 +39,15 @@ export async function POST(request: NextRequest) {
             );
         }
 
-        if (!videoBase64) {
+        if (!videoFile) {
             return NextResponse.json<ApiResponse<null>>(
-                { success: false, error: "Video base64 data is required" },
+                { success: false, error: "Video file is required" },
                 { status: 400 }
             );
         }
+
+        const arrayBuffer = await videoFile.arrayBuffer();
+        const videoBuffer = Buffer.from(arrayBuffer);
 
         // Get project
         const project = await getProject(projectId);
@@ -44,8 +61,6 @@ export async function POST(request: NextRequest) {
         // Update project status
         await updateProject(projectId, { status: "analyzing" });
 
-        // Calculate size to determine upload method
-        const videoBuffer = Buffer.from(videoBase64, "base64");
         const sizeInMB = videoBuffer.length / (1024 * 1024);
 
         let result: VideoAnalysisResult;

@@ -20,13 +20,8 @@ import {
     ArrowRight
 } from "lucide-react";
 
-// Demo classes for the pre-trained model simulation
-const DEMO_CLASSES = [
-    { name: "Apple", color: "#EF4444" },
-    { name: "Banana", color: "#F59E0B" },
-    { name: "Orange", color: "#F97316" },
-    { name: "Background", color: "#6B7280" }
-];
+// Demo will use real MobileNet classes dynamically
+
 
 export default function DemoPage() {
     const [scrolled, setScrolled] = useState(false);
@@ -40,6 +35,8 @@ export default function DemoPage() {
     const videoRef = useRef<HTMLVideoElement>(null);
     const streamRef = useRef<MediaStream | null>(null);
     const loopRef = useRef<number | null>(null);
+    const isRunningRef = useRef(false);
+
 
     // Handle scroll
     useEffect(() => {
@@ -56,6 +53,14 @@ export default function DemoPage() {
         };
     }, []);
 
+    // FIX: Attach stream when element is ready
+    useEffect(() => {
+        if (isCameraActive && videoRef.current && streamRef.current) {
+            videoRef.current.srcObject = streamRef.current;
+            videoRef.current.play().catch(e => console.error("Video play failed:", e));
+        }
+    }, [isCameraActive]);
+
     const startCamera = async () => {
         try {
             setIsLoading(true);
@@ -64,18 +69,15 @@ export default function DemoPage() {
                 audio: false
             });
 
-            if (videoRef.current) {
-                videoRef.current.srcObject = stream;
-                await videoRef.current.play();
-            }
-
             streamRef.current = stream;
-            setIsCameraActive(true);
+            setIsCameraActive(true); // This will trigger the useEffect above to attach the stream
             setIsLoading(false);
-        } catch {
+        } catch (err) {
+            console.error("Camera access failed:", err);
             setIsLoading(false);
         }
     };
+
 
     const stopCamera = () => {
         if (streamRef.current) {
@@ -88,58 +90,101 @@ export default function DemoPage() {
         setIsCameraActive(false);
     };
 
-    // Simulated inference for demo purposes
+    // Real inference using COCO-SSD for better household object detection
     const startDemo = async () => {
-        if (!isCameraActive) {
-            await startCamera();
-        }
+        try {
+            setIsLoading(true);
+            const { loadCocoSSD, detectObjects } = await import("../../lib/ml");
 
-        setIsRunning(true);
-
-        let lastTime = performance.now();
-        let frameCount = 0;
-
-        const runLoop = () => {
-            // Simulate inference with random predictions
-            const randomConf = 0.75 + Math.random() * 0.25;
-            const randomIdx = Math.floor(Math.random() * (DEMO_CLASSES.length - 1));
-
-            // Generate all predictions with decreasing confidence
-            const allPreds = DEMO_CLASSES.map((cls, i) => ({
-                label: cls.name,
-                confidence: i === randomIdx ? randomConf : Math.random() * (1 - randomConf) / DEMO_CLASSES.length
-            })).sort((a, b) => b.confidence - a.confidence);
-
-            setPrediction({
-                label: allPreds[0].label,
-                confidence: allPreds[0].confidence
-            });
-            setAllPredictions(allPreds);
-
-            frameCount++;
-            const now = performance.now();
-            if (now - lastTime >= 1000) {
-                setFps(frameCount);
-                frameCount = 0;
-                lastTime = now;
+            // Ensure camera is active
+            if (!isCameraActive) {
+                await startCamera();
             }
 
-            loopRef.current = requestAnimationFrame(runLoop);
-        };
+            // Load model
+            await loadCocoSSD();
 
-        loopRef.current = requestAnimationFrame(runLoop);
+            isRunningRef.current = true;
+            setIsRunning(true);
+            setIsLoading(false);
+
+            let lastTime = performance.now();
+            let frameCount = 0;
+
+            const runLoop = async () => {
+                if (!videoRef.current || !isRunningRef.current) return;
+
+                try {
+                    // detectObjects returns [{ class: string, score: number, bbox: number[] }]
+                    const results = await detectObjects(videoRef.current);
+
+                    if (results && results.length > 0) {
+                        // Sort by score
+                        const sorted = [...results].sort((a: { score: number }, b: { score: number }) => b.score - a.score);
+                        const top = sorted[0];
+
+                        setPrediction({
+                            label: top.class,
+                            confidence: top.score
+                        });
+
+                        // Filter unique classes for the sidebar
+                        const uniqueMap = new Map();
+                        sorted.forEach((r: { class: string; score: number }) => {
+                            if (!uniqueMap.has(r.class)) {
+                                uniqueMap.set(r.class, r.score);
+                            }
+                        });
+
+                        setAllPredictions(Array.from(uniqueMap.entries()).map(([label, confidence]) => ({
+                            label: label as string,
+                            confidence: confidence as number
+                        })));
+                    } else {
+                        // If nothing detected, keep old top but clear list or vice versa
+                        // For better UX, we'll clear if zero results
+                        setPrediction(null);
+                        setAllPredictions([]);
+                    }
+
+                    frameCount++;
+                    const now = performance.now();
+                    if (now - lastTime >= 1000) {
+                        setFps(frameCount);
+                        frameCount = 0;
+                        lastTime = now;
+                    }
+
+                    if (isRunningRef.current) {
+                        loopRef.current = requestAnimationFrame(runLoop);
+                    }
+                } catch (err) {
+                    console.error("Inference error:", err);
+                    stopDemo();
+                }
+            };
+
+            loopRef.current = requestAnimationFrame(runLoop);
+
+
+        } catch (err) {
+            console.error("Failed to start demo:", err);
+            setIsLoading(false);
+        }
     };
 
     const stopDemo = () => {
+        isRunningRef.current = false;
+        setIsRunning(false);
         if (loopRef.current) {
             cancelAnimationFrame(loopRef.current);
             loopRef.current = null;
         }
-        setIsRunning(false);
         setFps(0);
         setPrediction(null);
         setAllPredictions([]);
     };
+
 
     const toggleDemo = () => {
         if (isRunning) {
@@ -150,8 +195,11 @@ export default function DemoPage() {
     };
 
     const getPredictionColor = (label: string) => {
-        return DEMO_CLASSES.find(c => c.name === label)?.color || "#6B7280";
+        const colors = ["#EF4444", "#F59E0B", "#F97316", "#3B82F6", "#10B981"];
+        const index = label.length % colors.length;
+        return colors[index];
     };
+
 
     return (
         <div className={styles.container}>
@@ -269,7 +317,7 @@ export default function DemoPage() {
                                         Camera not active
                                     </p>
                                     <p style={{ color: "var(--text-muted)", fontSize: "0.9rem" }}>
-                                        Click "Start Demo" to begin real-time inference
+                                        Click &quot;Start Demo&quot; to begin real-time inference
                                     </p>
                                 </div>
                             )}
@@ -420,53 +468,58 @@ export default function DemoPage() {
                         transition={{ delay: 0.3 }}
                         style={{ display: "flex", flexDirection: "column", gap: "24px" }}
                     >
-                        {/* Classes Card */}
                         <div className="glass-card" style={{ padding: "32px" }}>
                             <h3 style={{ fontSize: "1.25rem", fontWeight: 600, marginBottom: "24px" }}>
-                                Demo Classes
+                                Detected Classes
                             </h3>
                             <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-                                {DEMO_CLASSES.map((cls, i) => (
-                                    <motion.div
-                                        key={i}
-                                        style={{
-                                            display: "flex",
-                                            alignItems: "center",
-                                            gap: "16px",
-                                            padding: "16px",
-                                            borderRadius: "12px",
-                                            background: prediction?.label === cls.name ? "var(--bg-secondary)" : "transparent",
-                                            border: prediction?.label === cls.name ? "1px solid var(--glass-border)" : "1px solid transparent",
-                                            transition: "all 0.2s ease"
-                                        }}
-                                    >
-                                        <div style={{
-                                            width: "16px",
-                                            height: "16px",
-                                            borderRadius: "6px",
-                                            background: cls.color,
-                                            flexShrink: 0
-                                        }} />
-                                        <span style={{
-                                            fontWeight: 500,
-                                            flex: 1,
-                                            color: prediction?.label === cls.name ? "var(--text-primary)" : "var(--text-secondary)"
-                                        }}>
-                                            {cls.name}
-                                        </span>
-                                        {allPredictions.find(p => p.label === cls.name) && (
+                                {allPredictions.length > 0 ? (
+                                    allPredictions.slice(0, 5).map((cls, i) => (
+                                        <motion.div
+                                            key={i}
+                                            style={{
+                                                display: "flex",
+                                                alignItems: "center",
+                                                gap: "16px",
+                                                padding: "16px",
+                                                borderRadius: "12px",
+                                                background: i === 0 ? "rgba(255, 107, 0, 0.05)" : "transparent",
+                                                border: i === 0 ? "1px solid rgba(255, 107, 0, 0.1)" : "1px solid transparent",
+                                                transition: "all 0.2s ease"
+                                            }}
+                                        >
+                                            <div style={{
+                                                width: "16px",
+                                                height: "16px",
+                                                borderRadius: "6px",
+                                                background: getPredictionColor(cls.label),
+                                                flexShrink: 0
+                                            }} />
+                                            <span style={{
+                                                fontWeight: i === 0 ? 600 : 500,
+                                                flex: 1,
+                                                color: i === 0 ? "var(--text-primary)" : "var(--text-secondary)",
+                                                textTransform: "capitalize"
+                                            }}>
+                                                {cls.label}
+                                            </span>
                                             <span style={{
                                                 fontSize: "14px",
                                                 fontFamily: "var(--font-mono)",
-                                                color: prediction?.label === cls.name ? "var(--accent-secondary)" : "var(--text-muted)"
+                                                color: i === 0 ? "var(--accent-secondary)" : "var(--text-muted)"
                                             }}>
-                                                {(allPredictions.find(p => p.label === cls.name)!.confidence * 100).toFixed(0)}%
+                                                {(cls.confidence * 100).toFixed(0)}%
                                             </span>
-                                        )}
-                                    </motion.div>
-                                ))}
+                                        </motion.div>
+                                    ))
+                                ) : (
+                                    <div style={{ color: "var(--text-muted)", fontSize: "0.9rem", textAlign: "center", padding: "40px 0" }}>
+                                        Start demo to see real-time classification
+                                    </div>
+                                )}
                             </div>
                         </div>
+
 
                         {/* Features Card */}
                         <div className="glass-card" style={{ padding: "32px" }}>
@@ -505,13 +558,15 @@ export default function DemoPage() {
                         {/* CTA Card */}
                         <div className="glass-card" style={{
                             padding: "32px",
-                            background: "linear-gradient(135deg, var(--accent-primary) 0%, #1a1a1a 100%)",
-                            color: "white"
+                            background: "linear-gradient(135deg, #FF6B00 0%, #FF8E3C 100%)",
+                            color: "white",
+                            border: "none",
+                            boxShadow: "0 20px 40px rgba(255, 107, 0, 0.25)"
                         }}>
-                            <h3 style={{ fontSize: "1.25rem", fontWeight: 600, marginBottom: "12px" }}>
+                            <h3 style={{ fontSize: "1.25rem", fontWeight: 700, marginBottom: "12px", color: "white" }}>
                                 Build Your Own
                             </h3>
-                            <p style={{ fontSize: "14px", opacity: 0.7, marginBottom: "24px", lineHeight: 1.6 }}>
+                            <p style={{ fontSize: "14px", color: "rgba(255,255,255,0.9)", marginBottom: "24px", lineHeight: 1.6 }}>
                                 Train custom classifiers with your own data using Gemini 3 Flash agentic vision.
                             </p>
                             <Link
@@ -519,15 +574,18 @@ export default function DemoPage() {
                                 className="btn"
                                 style={{
                                     background: "white",
-                                    color: "var(--accent-primary)",
+                                    color: "#FF6B00",
                                     padding: "14px 24px",
                                     width: "100%",
-                                    justifyContent: "center"
+                                    justifyContent: "center",
+                                    fontWeight: 600,
+                                    border: "none"
                                 }}
                             >
                                 <Sparkles size={16} /> Open Studio <ArrowRight size={16} />
                             </Link>
                         </div>
+
                     </motion.div>
                 </div>
             </section>
@@ -540,8 +598,8 @@ export default function DemoPage() {
                         <span className={styles.footerLogoText}>Agntic</span>
                     </div>
                     <div style={{ display: "flex", gap: "32px" }}>
-                        <a href="/">Github</a>
-                        <a href="/">Twitter</a>
+                        <Link href="/">Github</Link>
+                        <Link href="/">Twitter</Link>
                     </div>
                 </div>
             </footer>

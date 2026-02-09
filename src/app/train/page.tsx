@@ -1,21 +1,18 @@
 "use client";
 
-import Link from "next/link";
 import Image from "next/image";
 import { motion, AnimatePresence } from "framer-motion";
 import { useState, useEffect, useRef, useCallback } from "react";
+import type { LayersModel } from "@tensorflow/tfjs";
 import {
     ChevronLeft,
     Plus,
-    Video,
     Camera,
     Upload,
     Brain,
     Zap,
-    Info,
     MonitorPlay,
     Minus,
-    Play,
     Square,
     Download,
     Eye,
@@ -23,11 +20,18 @@ import {
     AlertCircle,
     Loader2,
     X,
-    RotateCcw,
-    Sparkles
+    Sparkles,
+    Edit2,
+    Trash2,
+    BarChart2,
+    ChevronRight,
+    Search,
+    Home
 } from "lucide-react";
 import { GeistSans } from "geist/font/sans";
+import Link from "next/link";
 import styles from "./page.module.css";
+import { TrainingMetricsPanel, ReadinessCheckPanel, type TrainingMetrics } from "@/components/TrainingMetrics";
 
 // ============================================
 // Types
@@ -39,6 +43,29 @@ interface ClassType {
     samples: { imageBase64: string; id: string }[];
 }
 
+interface Project {
+    id: string;
+    userId: string;
+    name: string;
+    classes: ClassType[];
+    hasModel: boolean;
+    modelUrl?: string;
+    weightsUrl?: string;
+    accuracy?: number;
+    createdAt: string;
+    updatedAt: string;
+}
+
+interface DetectedClass {
+    label: string;
+}
+
+interface ExtractedSample {
+    label: string;
+    imageBase64: string;
+    mimeType?: string;
+}
+
 interface Message {
     id: string;
     agent: string;
@@ -46,7 +73,7 @@ interface Message {
     type: "info" | "success" | "warning" | "process" | "error";
 }
 
-type Stage = "idle" | "uploading" | "analyzing" | "collecting" | "training" | "inference";
+type Stage = "dashboard" | "setup" | "idle" | "uploading" | "analyzing" | "collecting" | "training" | "inference";
 
 // ============================================
 // Main Component
@@ -54,21 +81,251 @@ type Stage = "idle" | "uploading" | "analyzing" | "collecting" | "training" | "i
 
 export default function TrainStudio() {
     // State
-    const [stage, setStage] = useState<Stage>("idle");
+    const [stage, setStage] = useState<Stage>("dashboard");
+    const [projects, setProjects] = useState<Project[]>([]);
+    const [projectName, setProjectName] = useState("");
     const [classes, setClasses] = useState<ClassType[]>([]);
     const [messages, setMessages] = useState<Message[]>([
-        { id: "0", agent: "SYSTEM", text: "Studio initialized. Upload a video or start capturing samples.", type: "info" }
+        { id: "0", agent: "SYSTEM", text: "Studio initialized. Project Dashboard ready.", type: "info" }
     ]);
     const [activeClassId, setActiveClassId] = useState<string | null>(null);
     const [isTraining, setIsTraining] = useState(false);
     const [trainingProgress, setTrainingProgress] = useState(0);
-    const [trainedModel, setTrainedModel] = useState<any>(null);
+    const [trainedModel, setTrainedModel] = useState<unknown>(null);
     const [modelClasses, setModelClasses] = useState<string[]>([]);
     const [prediction, setPrediction] = useState<{ label: string; confidence: number } | null>(null);
     const [fps, setFps] = useState(0);
     const [isCameraActive, setIsCameraActive] = useState(false);
     const [videoFile, setVideoFile] = useState<File | null>(null);
     const [videoPreviewUrl, setVideoPreviewUrl] = useState<string | null>(null);
+
+    const [sessionId, setSessionId] = useState<string | null>(null);
+    const [currentProjectId, setCurrentProjectId] = useState<string | null>(null);
+
+    // Modal State
+    const [modal, setModal] = useState<"rename" | "delete" | null>(null);
+    const [modalProjectId, setModalProjectId] = useState<string | null>(null);
+    const [modalInputValue, setModalInputValue] = useState("");
+
+    // Training Metrics State
+    const [showMetrics, setShowMetrics] = useState(false);
+    const [trainingMetrics, setTrainingMetrics] = useState<TrainingMetrics | null>(null);
+
+    // Training Settings
+    const [trainingConfig, setTrainingConfig] = useState({
+        epochs: 30,
+        learningRate: 0.001,
+        batchSize: 16,
+        dataAugmentation: true
+    });
+
+    const [isDeploying, setIsDeploying] = useState(false);
+
+    const [sidebarTab, setSidebarTab] = useState<"dataset" | "config">("dataset");
+
+    const isInferenceActiveRef = useRef<boolean>(false);
+
+    const fetchProjects = async (sId: string) => {
+        const { listProjectsForUser } = await import("@/lib/firebase");
+        const projs = await listProjectsForUser(sId);
+        setProjects(projs as unknown as Project[]);
+    };
+
+    // Initialize Session
+    useEffect(() => {
+        const initSession = async () => {
+            const { getSessionId } = await import("@/lib/firebase");
+            const sId = getSessionId();
+            if (sId) {
+                setSessionId(sId);
+                await fetchProjects(sId);
+            }
+        };
+        initSession();
+    }, []);
+
+    const startNewProject = () => {
+        setProjectName(""); // Reset for new project
+        setStage("setup");
+    };
+
+    const confirmSetup = async () => {
+        if (!projectName.trim() || !sessionId) return;
+
+        const { createProject } = await import("@/lib/firebase");
+        const newProj = await createProject(sessionId, projectName);
+
+        setCurrentProjectId(newProj.id);
+        setClasses(newProj.classes);
+        setProjects([newProj, ...projects]);
+        setStage("idle");
+        addLog("SYSTEM", `Project "${projectName}" initialized. Ready to build the brain.`, "success");
+    };
+
+    const loadProject = async (proj: Project) => {
+        // Guard against re-loading the same project
+        if (currentProjectId === proj.id) {
+            addLog("SYSTEM", "Project already loaded", "info");
+            return;
+        }
+
+        setCurrentProjectId(proj.id);
+        setProjectName(proj.name || "Untitled Brain");
+
+        // Load classes - ensure we always have a valid array
+        const projectClasses = proj.classes || [];
+
+        if (projectClasses.length > 0) {
+            try {
+                const { loadSamplesFromLocal } = await import("@/lib/sampleStorage");
+                const localSamples = await loadSamplesFromLocal(proj.id);
+
+                // Merge local samples with class metadata
+                const classesWithSamples = projectClasses.map((cls: ClassType) => ({
+                    ...cls,
+                    samples: localSamples.get(cls.id) || cls.samples || []
+                }));
+
+                setClasses(classesWithSamples);
+
+                const totalSamples = classesWithSamples.reduce((sum: number, c: ClassType) => sum + (c.samples?.length || 0), 0);
+                addLog("SYSTEM", `Loaded ${classesWithSamples.length} classes with ${totalSamples} samples`, "info");
+            } catch (err) {
+                console.error("Failed to load samples from IndexedDB:", err);
+                // Fall back to project classes with empty samples
+                setClasses(projectClasses.map((c: ClassType) => ({ ...c, samples: c.samples || [] })));
+            }
+        } else {
+            // No classes - set empty array
+            setClasses([]);
+        }
+
+        addLog("SYSTEM", `Loaded project: ${proj.name}`, "info");
+
+        // If project has a model, load it too
+        if (proj.hasModel && proj.modelUrl) {
+            try {
+                const { loadModelFromCloud } = await import("@/lib/firebase");
+                const { deserializeModelFromCloud, loadMobileNet } = await import("@/lib/ml");
+
+                addLog("SYSTEM", "Loading pre-trained brain from cloud...", "process");
+                const modelArtifacts = await loadModelFromCloud(proj.modelUrl);
+
+                // Trust deserializeModelFromCloud to validate the artifacts
+                const model = await deserializeModelFromCloud(modelArtifacts);
+
+                // Prep for inference
+                modelRef.current = model;
+                const mClasses = modelArtifacts.classes || projectClasses.map((c: ClassType) => c.name);
+                setModelClasses(mClasses);
+
+                // Initialize the inference engine globals
+                const { loadModelForInference } = await import("@/lib/ml");
+                await loadModelForInference(model, mClasses);
+
+                // Initialize MobileNet too
+                mobileNetRef.current = await loadMobileNet();
+
+                setStage("inference");
+                addLog("SYSTEM", "Brain connected! Ready for instant inference.", "success");
+            } catch (err) {
+                console.error("Failed to load cloud model:", err);
+                const isInvalidData = err instanceof Error && err.message.includes("Invalid model data");
+
+                if (isInvalidData) {
+                    addLog("SYSTEM", "The pre-trained brain in the cloud is incompatible with this version of Agntic.", "warning");
+                    addLog("SYSTEM", "Please retrain and redeploy to fix this.", "info");
+                } else {
+                    addLog("SYSTEM", "Could not connect to cloud brain. You may need to retrain.", "warning");
+                }
+
+                setStage("collecting");
+            }
+        } else {
+            setStage("collecting");
+        }
+    };
+
+    const deleteProject = async (e: React.MouseEvent, pId: string) => {
+        e.stopPropagation();
+        setModalProjectId(pId);
+        setModal("delete");
+    };
+
+    const confirmDelete = async () => {
+        if (!modalProjectId) return;
+
+        try {
+            // Delete associated model from IndexedDB
+            const { deleteFromIndexedDB } = await import("@/lib/ml"); // Assuming deleteFromIndexedDB is in @/lib/ml
+            await deleteFromIndexedDB(`model-${modalProjectId}`).catch(() => { }); // Catch to prevent failure if model doesn't exist
+        } catch (err) {
+            console.error("Failed to delete model from IndexedDB:", err);
+        }
+
+        // Delete samples from IndexedDB first
+        try {
+            const { deleteSamplesFromLocal } = await import("@/lib/sampleStorage");
+            await deleteSamplesFromLocal(modalProjectId);
+        } catch (err) {
+            console.error("Failed to delete samples from IndexedDB:", err);
+        }
+
+        // Delete project from Firebase
+        const { deleteProjectFromCloud } = await import("@/lib/firebase");
+        await deleteProjectFromCloud(modalProjectId);
+        setProjects(projects.filter(p => p.id !== modalProjectId));
+        setModal(null);
+        setModalProjectId(null);
+    };
+
+    const renameProject = async (e: React.MouseEvent, pId: string) => {
+        e.stopPropagation();
+        const proj = projects.find(p => p.id === pId);
+        setModalProjectId(pId);
+        setModalInputValue(proj?.name || "");
+        setModal("rename");
+    };
+
+    const confirmRename = async () => {
+        if (!modalProjectId || !modalInputValue.trim()) return;
+        const { renameProjectInCloud } = await import("@/lib/firebase");
+        await renameProjectInCloud(modalProjectId, modalInputValue);
+        setProjects(projects.map(p => p.id === modalProjectId ? { ...p, name: modalInputValue } : p));
+        if (currentProjectId === modalProjectId) setProjectName(modalInputValue);
+        setModal(null);
+        setModalProjectId(null);
+        setModalInputValue("");
+    };
+
+    const exitStudio = () => {
+        stopCamera();
+        stopInference();
+        setStage("dashboard");
+        setClasses([]);
+        setCurrentProjectId(null);
+        setProjectName("");
+    };
+
+    // Save to Cloud and IndexedDB whenever classes change
+    useEffect(() => {
+        if (currentProjectId && classes.length > 0) {
+            const timer = setTimeout(async () => {
+                try {
+                    // Save samples to IndexedDB (local, handles large base64 data)
+                    const { saveSamplesToLocal } = await import("@/lib/sampleStorage");
+                    await saveSamplesToLocal(currentProjectId, classes);
+
+                    // Save metadata to Firebase (strips base64 to avoid size limit)
+                    const { saveProjectToCloud } = await import("@/lib/firebase");
+                    await saveProjectToCloud(currentProjectId, { classes });
+                } catch (err) {
+                    console.error("Failed to save project:", err);
+                }
+            }, 2000);
+            return () => clearTimeout(timer);
+        }
+    }, [classes, currentProjectId]);
 
     // Refs
     const scrollRef = useRef<HTMLDivElement>(null);
@@ -77,8 +334,8 @@ export default function TrainStudio() {
     const fileInputRef = useRef<HTMLInputElement>(null);
     const streamRef = useRef<MediaStream | null>(null);
     const inferenceLoopRef = useRef<number | null>(null);
-    const modelRef = useRef<any>(null);
-    const mobileNetRef = useRef<any>(null);
+    const modelRef = useRef<LayersModel | null>(null);
+    const mobileNetRef = useRef<unknown>(null);
 
     // Auto-scroll logs
     useEffect(() => {
@@ -124,13 +381,24 @@ export default function TrainStudio() {
         addLog("SYSTEM", `Added new class: ${newClass.name}`, "info");
     };
 
-    const removeClass = (id: string) => {
+    const removeClass = async (id: string) => {
         if (classes.length <= 2) {
             addLog("SYSTEM", "Cannot remove. Minimum 2 classes required.", "warning");
             return;
         }
         const cls = classes.find(c => c.id === id);
         setClasses(classes.filter(c => c.id !== id));
+
+        // Also delete samples from IndexedDB
+        if (currentProjectId) {
+            try {
+                const { deleteClassSamplesFromLocal } = await import("@/lib/sampleStorage");
+                await deleteClassSamplesFromLocal(currentProjectId, id);
+            } catch (err) {
+                console.error("Failed to delete class samples:", err);
+            }
+        }
+
         addLog("SYSTEM", `Removed class: ${cls?.name}`, "info");
     };
 
@@ -241,82 +509,141 @@ export default function TrainStudio() {
         addLog("ANALYZER", "Starting Gemini 3 Flash video analysis...", "process");
 
         try {
-            // Convert video to base64 for direct Gemini analysis
-            addLog("ANALYZER", "Preparing video for Gemini 3 Flash...", "process");
-
-            const arrayBuffer = await videoFile.arrayBuffer();
-            const base64 = btoa(
-                new Uint8Array(arrayBuffer).reduce((data, byte) => data + String.fromCharCode(byte), '')
-            );
-
             const sizeInMB = videoFile.size / (1024 * 1024);
             addLog("ANALYZER", `Video size: ${sizeInMB.toFixed(2)} MB`, "process");
 
-            if (sizeInMB >= 20) {
-                addLog("ANALYZER", "Large video detected - using Gemini File API...", "process");
+            let videoUrl: string | null = null;
+            if (sizeInMB >= 50) {
+                addLog("ANALYZER", "Stabilizing large video - uploading to Firebase Storage...", "process");
+                const { uploadVideoToFirebase, getSessionId } = await import("@/lib/firebase");
+                const userId = getSessionId() || "anonymous";
+                const pid = currentProjectId || "temp";
+                
+                videoUrl = await uploadVideoToFirebase(videoFile, userId, pid);
+                addLog("ANALYZER", "Upload complete. Analyzing via cloud URL...", "success");
             }
 
-            addLog("ANALYZER", "Phase 1: Detecting classes and timestamps...", "process");
+            addLog("ANALYZER", "Phase 1: Agentic classification...", "process");
 
-            // Analyze video directly
-            const analyzeRes = await fetch("/api/analyze-direct", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    videoBase64: base64,
-                    mimeType: videoFile.type || "video/mp4",
-                    extractSamples: false // Get classes first
-                })
-            });
+            // Use JSON if we have a URL, otherwise FormData (more efficient)
+            let analyzeRes;
+            if (videoUrl) {
+                analyzeRes = await fetch("/api/analyze-direct", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        videoUrl,
+                        extractSamples: false
+                    })
+                });
+            } else {
+                const formData = new FormData();
+                formData.append("video", videoFile);
+                formData.append("extractSamples", "false");
+                analyzeRes = await fetch("/api/analyze-direct", {
+                    method: "POST",
+                    body: formData
+                });
+            }
+
+            if (!analyzeRes.ok) {
+                const errorText = await analyzeRes.text();
+                console.error("Analysis API failed:", errorText);
+                throw new Error(`Analysis failed (${analyzeRes.status}): Please try a smaller video or check connection.`);
+            }
 
             const analyzeData = await analyzeRes.json();
             if (!analyzeData.success) throw new Error(analyzeData.error || "Analysis failed");
 
-            const detectedClasses = analyzeData.data.classes || [];
+            const detectedClasses: DetectedClass[] = analyzeData.data.classes || [];
             if (detectedClasses.length === 0) {
                 throw new Error("No classes detected in video");
             }
 
-            addLog("ANALYZER", `Detected ${detectedClasses.length} classes: ${detectedClasses.map((c: any) => c.label).join(", ")}`, "success");
+            addLog("ANALYZER", `Detected ${detectedClasses.length} classes: ${detectedClasses.map((c: DetectedClass) => c.label).join(", ")}`, "success");
 
             // Phase 2: Agentic Extraction
             setStage("analyzing"); // Keep in analyzing stage but with new message
             addLog("ANALYZER", "Phase 2: Agentic Vision extracting training samples...", "process");
             addLog("ANALYZER", "Gemini is zooming, cropping, and grounding samples...", "process");
 
-            const extractionRes = await fetch("/api/analyze-direct", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    videoBase64: base64,
-                    mimeType: videoFile.type || "video/mp4",
-                    extractSamples: true // Full Agentic Vision extraction
-                })
-            });
+            // Pass detected class labels to Phase 2 for consistent extraction
+            const classLabels = detectedClasses.map((c: DetectedClass) => c.label);
+
+            let extractionRes;
+            if (videoUrl) {
+                extractionRes = await fetch("/api/analyze-direct", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        videoUrl,
+                        extractSamples: true,
+                        classes: classLabels
+                    })
+                });
+            } else {
+                const extractionFormData = new FormData();
+                extractionFormData.append("video", videoFile);
+                extractionFormData.append("extractSamples", "true");
+                extractionFormData.append("classes", JSON.stringify(classLabels));
+                extractionRes = await fetch("/api/analyze-direct", {
+                    method: "POST",
+                    body: extractionFormData
+                });
+            }
+
+            if (!extractionRes.ok) {
+                const errorText = await extractionRes.text();
+                console.error("Extraction API failed:", errorText);
+                throw new Error(`Extraction failed (${extractionRes.status}): Server was unable to process samples.`);
+            }
 
             const extractionData = await extractionRes.json();
             if (!extractionData.success) throw new Error(extractionData.error || "Extraction failed");
 
             // Populate classes with actual samples from Gemini
-            const samples: any[] = extractionData.data.samples || [];
+            const samples: ExtractedSample[] = extractionData.data.samples || [];
 
-            const newClasses = detectedClasses.map((c: any, i: number) => {
+            // Debug: log what we received
+            console.log("Extracted samples:", samples.length);
+            console.log("Sample labels:", [...new Set(samples.map(s => s.label))]);
+            console.log("Detected class labels:", detectedClasses.map((c: DetectedClass) => c.label));
+
+            const newClasses = detectedClasses.map((c: DetectedClass, i: number) => {
+                // Ensure we have a valid label even if Gemini failed
+                const aiResult = c as { label?: string; name?: string; class?: string };
+                const rawLabel = aiResult.label || aiResult.name || aiResult.class || `Class ${i + 1}`;
+                const classLabel = String(rawLabel).toLowerCase().trim();
+
+                // Case-insensitive matching for robustness
                 const classSamples = samples
-                    .filter(s => s.label === c.label)
+                    .filter(s => {
+                        const sampleResult = s as { label?: string; name?: string; object?: string };
+                        const sampleLabel = String(sampleResult.label || sampleResult.name || sampleResult.object || "").toLowerCase().trim();
+                        return sampleLabel === classLabel;
+                    })
                     .map((s, idx) => ({
                         id: `extracted-${Date.now()}-${i}-${idx}`,
-                        imageBase64: s.imageBase64.startsWith('data:') ? s.imageBase64 : `data:${s.mimeType};base64,${s.imageBase64}`
-                    }));
+                        imageBase64: s.imageBase64?.startsWith('data:')
+                            ? s.imageBase64
+                            : `data:${s.mimeType || 'image/jpeg'};base64,${s.imageBase64}`
+                    }))
+                    .filter(s => s.imageBase64 && s.imageBase64.length > 50); // Filter out empty/invalid samples
+
+                console.log(`Class "${rawLabel}": found ${classSamples.length} samples`);
 
                 return {
                     id: `class-${Date.now()}-${i}`,
-                    name: c.label,
+                    name: String(rawLabel),
                     samples: classSamples
                 };
             });
 
+            // Count total actual samples
+            const actualSampleCount = newClasses.reduce((sum: number, cl: ClassType) => sum + cl.samples.length, 0);
+
             setClasses(newClasses);
-            addLog("ANALYZER", `Successfully extracted ${samples.length} samples across ${newClasses.length} classes!`, "success");
+            addLog("ANALYZER", `Successfully extracted ${actualSampleCount} samples across ${newClasses.length} classes!`, "success");
             addLog("ANALYZER", "Agentic Vision grounding complete. Model is ready for training.", "success");
 
             setStage("collecting");
@@ -354,14 +681,13 @@ export default function TrainStudio() {
             addLog("ENGINEER", "Initializing TensorFlow.js...", "process");
 
             // Dynamically import ML modules (client-side only)
-            const { initTensorFlow, loadMobileNet, trainModel, saveToIndexedDB } = await import("@/lib/ml") as any;
+            const { initTensorFlow, loadMobileNet, trainModel, saveToIndexedDB } = await import("@/lib/ml");
 
             await initTensorFlow();
             addLog("ENGINEER", "TensorFlow.js initialized with WebGL backend", "success");
 
             addLog("ENGINEER", "Loading MobileNetV2 feature extractor...", "process");
-            await loadMobileNet();
-            mobileNetRef.current = true;
+            mobileNetRef.current = await loadMobileNet();
             addLog("ENGINEER", "MobileNetV2 loaded (1280-dim features)", "success");
 
             // Prepare training samples
@@ -380,13 +706,14 @@ export default function TrainStudio() {
             const result = await trainModel(
                 samples,
                 {
-                    epochs: 30,
-                    batchSize: 16,
-                    learningRate: 0.001,
+                    epochs: trainingConfig.epochs,
+                    batchSize: trainingConfig.batchSize,
+                    learningRate: trainingConfig.learningRate,
+                    useAugmentation: trainingConfig.dataAugmentation,
                     validationSplit: 0.2,
                     patience: 5
                 },
-                (progress: any) => {
+                (progress: { epoch: number; totalEpochs: number; accuracy: number; loss: number }) => {
                     const pct = (progress.epoch / progress.totalEpochs) * 100;
                     setTrainingProgress(pct);
                     addLog("ENGINEER", `Epoch ${progress.epoch}/${progress.totalEpochs} - Accuracy: ${(progress.accuracy * 100).toFixed(1)}%`, "process");
@@ -404,21 +731,71 @@ export default function TrainStudio() {
             setModelClasses(result.classes);
             setTrainedModel(result);
 
+            // Set training metrics for performance report
+            setTrainingMetrics({
+                finalAccuracy: result.finalAccuracy,
+                classAccuracies: result.perClassAccuracy,
+                confusionMatrix: result.confusionMatrix,
+                classes: result.classes,
+                history: result.history,
+                trainingTime: result.trainingTimeMs / 1000
+            });
+
             addLog("ENGINEER", `Training complete! Final accuracy: ${(result.finalAccuracy * 100).toFixed(1)}%`, "success");
 
-            // Save to IndexedDB
-            const modelId = `model-${Date.now()}`;
-            await saveToIndexedDB(modelId, "Trained Model", result.model, result.classes, result.finalAccuracy);
+            // Save result to IndexedDB for inference using project ID for 1-to-1 mapping
+            const modelId = `model-${currentProjectId}`;
+            await saveToIndexedDB(
+                modelId,
+                projectName, // Use projectName for the model name
+                result.model,
+                result.classes,
+                result.finalAccuracy
+            );
             addLog("DEPLOYER", "Model saved to browser storage", "success");
 
             setStage("inference");
-            addLog("SYSTEM", "Ready for inference! Click 'Start Inference' to test.", "success");
+            addLog("SYSTEM", "Switching to inference mode...", "success");
+
+            // Auto-start inference after a short delay
+            setIsTraining(false);
+            setTimeout(() => {
+                startInference();
+            }, 500);
+            return; // Early return since we handled setIsTraining
 
         } catch (error) {
             addLog("ENGINEER", `Training failed: ${error instanceof Error ? error.message : 'Unknown error'}`, "error");
             setStage("collecting");
         } finally {
             setIsTraining(false);
+        }
+
+    };
+
+    const handleDeploy = async () => {
+        if (!currentProjectId || !modelRef.current) {
+            addLog("DEPLOYER", "No active project or model to deploy", "warning");
+            return;
+        }
+
+        setIsDeploying(true);
+        addLog("DEPLOYER", "Orchestrating model deployment to Agntic Edge...", "process");
+
+        try {
+            const { serializeModelForCloud } = await import("@/lib/ml");
+            const serializedModel = await serializeModelForCloud(modelRef.current, modelClasses);
+
+            const { saveModelToCloud } = await import("@/lib/firebase");
+            const modelUrl = await saveModelToCloud(currentProjectId, serializedModel);
+
+            addLog("DEPLOYER", "Brain successfully deployed to Agntic Edge!", "success");
+            addLog("DEPLOYER", `Live Edge URL: ${modelUrl}`, "info");
+        } catch (err) {
+            console.error("Deployment error:", err);
+            addLog("DEPLOYER", "Deployment failed. Check connection.", "error");
+        } finally {
+            setIsDeploying(false);
         }
     };
 
@@ -436,25 +813,36 @@ export default function TrainStudio() {
             // Make sure camera is running
             if (!isCameraActive) {
                 await startCamera();
+                // Wait a bit for camera to initialize
+                await new Promise(r => setTimeout(r, 500));
             }
 
             addLog("INFERENCE", "Starting real-time inference...", "process");
 
-            const { loadModelForInference, runInferenceOnVideo } = await import("@/lib/ml") as any;
-            await loadModelForInference(modelRef.current, modelClasses);
+            const { loadModelForInference, runInferenceOnVideo } = await import("@/lib/ml");
+            await loadModelForInference(modelRef.current as LayersModel, modelClasses);
 
+            isInferenceActiveRef.current = true;
             let lastTime = performance.now();
             let frameCount = 0;
 
             const runLoop = async () => {
-                if (!cameraRef.current || !isCameraActive) return;
+                // Use ref instead of state to properly track in closure
+                if (!cameraRef.current || !isInferenceActiveRef.current) {
+                    console.log("Inference loop stopped - camera or ref inactive");
+                    return;
+                }
 
                 try {
-                    const result = await runInferenceOnVideo(cameraRef.current, modelRef.current, modelClasses);
-                    setPrediction({
-                        label: result.topPrediction.label,
-                        confidence: result.topPrediction.confidence
-                    });
+                    const result = await runInferenceOnVideo(cameraRef.current);
+
+                    // Check if result has valid prediction
+                    if (result && result.topPrediction) {
+                        setPrediction({
+                            label: result.topPrediction.label || "Unknown",
+                            confidence: result.topPrediction.confidence || 0
+                        });
+                    }
 
                     // Calculate FPS
                     frameCount++;
@@ -464,11 +852,13 @@ export default function TrainStudio() {
                         frameCount = 0;
                         lastTime = now;
                     }
-                } catch (e) {
-                    // Skip frame on error
+                } catch {
+                    // Silently skip frame errors to not spam console
                 }
 
-                inferenceLoopRef.current = requestAnimationFrame(runLoop);
+                if (isInferenceActiveRef.current) {
+                    inferenceLoopRef.current = requestAnimationFrame(runLoop);
+                }
             };
 
             inferenceLoopRef.current = requestAnimationFrame(runLoop);
@@ -480,6 +870,7 @@ export default function TrainStudio() {
     };
 
     const stopInference = () => {
+        isInferenceActiveRef.current = false;
         if (inferenceLoopRef.current) {
             cancelAnimationFrame(inferenceLoopRef.current);
             inferenceLoopRef.current = null;
@@ -490,53 +881,156 @@ export default function TrainStudio() {
     };
 
     // ============================================
-    // Export Model
-    // ============================================
-
-    const exportModel = async () => {
-        if (!modelRef.current) {
-            addLog("SYSTEM", "No model to export", "warning");
-            return;
-        }
-
-        try {
-            const { exportModelAsFiles } = await import("@/lib/ml");
-            await exportModelAsFiles(modelRef.current, "agntic-model", modelClasses);
-            addLog("DEPLOYER", "Model exported as files!", "success");
-        } catch (error) {
-            addLog("DEPLOYER", `Export failed: ${error instanceof Error ? error.message : 'Unknown error'}`, "error");
-        }
-    };
-
-    // ============================================
-    // Reset
-    // ============================================
-
-    const resetStudio = () => {
-        stopCamera();
-        stopInference();
-        setStage("idle");
-        setClasses([
-            { id: "1", name: "Class A", samples: [] },
-            { id: "2", name: "Class B", samples: [] },
-        ]);
-        setMessages([
-            { id: "0", agent: "SYSTEM", text: "Studio reset. Ready to start fresh.", type: "info" }
-        ]);
-        setTrainedModel(null);
-        setModelClasses([]);
-        setPrediction(null);
-        setVideoFile(null);
-        setVideoPreviewUrl(null);
-        modelRef.current = null;
-    };
-
-    // ============================================
     // Render
     // ============================================
 
     const totalSamples = classes.reduce((sum, c) => sum + c.samples.length, 0);
     const canTrain = totalSamples >= 10 && classes.every(c => c.samples.length >= 5);
+
+    if (stage === "dashboard") {
+        return (
+            <div className={styles.dashboard}>
+                <div className={styles.dashboardHero}>
+                    <div className={styles.heroContent}>
+                        <div className={styles.logoBadge}>
+                            <Image src="/logo-black.svg" alt="Agntic" width={24} height={24} />
+                            <span>Agntic Vision Studio</span>
+                        </div>
+                        <h1 className={GeistSans.className}>Train Your Own AI</h1>
+                        <p>Turn image and data into edge-ready intelligence in minutes.</p>
+                        <div className="flex gap-4 justify-center mt-6">
+                            <button className={styles.createBtn} onClick={startNewProject}>
+                                <Plus size={18} /> Create New Brain
+                            </button>
+                            <Link href="/">
+                                <button className={styles.cancelBtn} style={{ padding: '0 24px', height: '48px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                    <Home size={18} /> Back to Landing
+                                </button>
+                            </Link>
+                        </div>
+                    </div>
+                </div>
+
+                <div className={styles.projectSection}>
+                    <div className={styles.sectionHeader}>
+                        <h2>My Brains</h2>
+                        <div className={styles.searchBar}>
+                            <Search size={14} />
+                            <input type="text" placeholder="Search projects..." />
+                        </div>
+                    </div>
+
+                    <div className={styles.projectGrid}>
+                        {projects.map((proj) => (
+                            <div key={proj.id} className={styles.projectCard} onClick={() => loadProject(proj)}>
+                                <div className={styles.projIcon}>
+                                    <Brain size={24} />
+                                </div>
+                                <div className={styles.projInfo}>
+                                    <h3>{proj.name}</h3>
+                                    <p>{proj.classes?.length || 0} classes • {new Date(proj.updatedAt).toLocaleDateString()}</p>
+                                </div>
+                                <div className={styles.projActions}>
+                                    {proj.hasModel && <div className={styles.badge}><Zap size={10} /> Edge Ready</div>}
+                                    <button onClick={(e) => renameProject(e, proj.id)} title="Rename">
+                                        <Edit2 size={14} />
+                                    </button>
+                                    <button onClick={(e) => deleteProject(e, proj.id)} title="Delete">
+                                        <Trash2 size={14} />
+                                    </button>
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+
+                {/* Modals */}
+                <AnimatePresence>
+                    {modal && (
+                        <div className={styles.modalOverlay} onClick={() => setModal(null)}>
+                            <motion.div
+                                initial={{ opacity: 0, scale: 0.95 }}
+                                animate={{ opacity: 1, scale: 1 }}
+                                exit={{ opacity: 0, scale: 0.95 }}
+                                className={styles.modal}
+                                onClick={(e) => e.stopPropagation()}
+                            >
+                                <div className={styles.modalHeader}>
+                                    <h3>{modal === "rename" ? "Rename Brain" : "Delete Brain"}</h3>
+                                    <button onClick={() => setModal(null)}><X size={16} /></button>
+                                </div>
+                                <div className={styles.modalBody}>
+                                    {modal === "rename" ? (
+                                        <>
+                                            <p>Enter a new name for your brain.</p>
+                                            <input
+                                                className={styles.modalInput}
+                                                value={modalInputValue}
+                                                onChange={(e) => setModalInputValue(e.target.value)}
+                                                placeholder="Brain name..."
+                                                autoFocus
+                                            />
+                                        </>
+                                    ) : (
+                                        <p>Are you sure you want to delete this brain? This action cannot be undone.</p>
+                                    )}
+                                </div>
+                                <div className={styles.modalFooter}>
+                                    <button className={styles.cancelBtn} onClick={() => setModal(null)}>Cancel</button>
+                                    <button
+                                        className={modal === "delete" ? styles.deleteBtn : styles.confirmBtn}
+                                        onClick={modal === "rename" ? confirmRename : confirmDelete}
+                                    >
+                                        {modal === "rename" ? "Rename" : "Delete"}
+                                    </button>
+                                </div>
+                            </motion.div>
+                        </div>
+                    )}
+                </AnimatePresence>
+            </div>
+        );
+    }
+
+    if (stage === "setup") {
+        return (
+            <div className={styles.setupContainer}>
+                <div className={styles.setupCard}>
+                    <div className={styles.setupHeader}>
+                        <div className={styles.setupLogo}>
+                            <Brain size={32} />
+                        </div>
+                        <h1>Naming your Brain</h1>
+                        <p>Give your AI project a distinct identity.</p>
+                    </div>
+
+                    <div className={styles.setupBody}>
+                        <div className={styles.inputGroup}>
+                            <label>Brain Name</label>
+                            <input
+                                type="text"
+                                placeholder="e.g. Traffic Monitor, Quality Scan..."
+                                value={projectName}
+                                onChange={(e) => setProjectName(e.target.value)}
+                                autoFocus
+                            />
+                        </div>
+                    </div>
+
+                    <div className={styles.setupFooter}>
+                        <button className={styles.cancelBtn} onClick={() => setStage("dashboard")}>Cancel</button>
+                        <button
+                            className={styles.startBtn}
+                            onClick={confirmSetup}
+                            disabled={!projectName.trim()}
+                        >
+                            <Sparkles size={16} /> Initialize Brain
+                        </button>
+                    </div>
+                </div>
+            </div>
+        );
+    }
 
     return (
         <div className={styles.studio}>
@@ -544,47 +1038,63 @@ export default function TrainStudio() {
             <header className={styles.header}>
                 <div className={styles.headerInner}>
                     <div className={styles.headerLeft}>
-                        <Link href="/" className={styles.backBtn}>
+                        <button onClick={exitStudio} className={styles.backBtn}>
                             <ChevronLeft size={14} />
-                        </Link>
+                        </button>
                         <div className={styles.logo}>
                             <Image src="/logo-black.svg" alt="Agntic Icon" width={20} height={20} />
                             <span className={`${styles.logoText} ${GeistSans.className}`}>Agntic</span>
                         </div>
-                        <span className={styles.studioLabel}>Studio</span>
+                        <div className={styles.breadcrumb}>
+                            <ChevronRight size={14} className={styles.breadSep} />
+                            <span className={styles.projName}>{projectName}</span>
+                        </div>
                     </div>
                     <div className={styles.headerRight}>
-                        {stage === "inference" && trainedModel && (
-                            <button className={styles.actionBtn} onClick={exportModel}>
-                                <Download size={16} /> Export
-                            </button>
-                        )}
-                        <button className={styles.iconBtn} onClick={resetStudio} title="Reset">
-                            <RotateCcw size={16} />
-                        </button>
-                        {stage === "collecting" && canTrain && (
+                        <div className={styles.stageBadges}>
                             <button
-                                className="btn btn-primary"
-                                onClick={startTraining}
-                                disabled={isTraining}
+                                className={`${styles.stageBadge} ${(stage === "collecting" || stage === "idle" || stage === "analyzing") ? styles.active : ""}`}
+                                onClick={() => {
+                                    stopInference();
+                                    setStage("collecting");
+                                }}
+                                title="Collect training samples"
                             >
-                                {isTraining ? (
-                                    <><Loader2 size={16} className="animate-spin" /> Training {trainingProgress.toFixed(0)}%</>
-                                ) : (
-                                    <><Brain size={16} /> Train Model</>
-                                )}
+                                <Camera size={12} /> COLLECT
                             </button>
-                        )}
-                        {stage === "inference" && (
+                            <div className={styles.stageSep} />
                             <button
-                                className="btn btn-primary"
-                                onClick={inferenceLoopRef.current ? stopInference : startInference}
+                                className={`${styles.stageBadge} ${stage === "training" ? styles.active : ""}`}
+                                onClick={() => {
+                                    if (canTrain && !isTraining) {
+                                        startTraining();
+                                    }
+                                }}
+                                disabled={!canTrain || isTraining}
+                                title={canTrain ? "Start training" : "Need at least 5 samples per class"}
                             >
-                                {inferenceLoopRef.current ? (
-                                    <><Square size={16} /> Stop</>
-                                ) : (
-                                    <><Eye size={16} /> Start Inference</>
-                                )}
+                                <Zap size={12} /> TRAIN
+                            </button>
+                            <div className={styles.stageSep} />
+                            <button
+                                className={`${styles.stageBadge} ${stage === "inference" ? styles.active : ""}`}
+                                onClick={() => {
+                                    if (trainedModel) {
+                                        setStage("inference");
+                                        startInference();
+                                    }
+                                }}
+                                disabled={!trainedModel}
+                                title={trainedModel ? "Start monitoring" : "Train model first"}
+                            >
+                                <Eye size={12} /> MONITOR
+                            </button>
+                        </div>
+
+                        {stage === "inference" && !!trainedModel && (
+                            <button className={styles.actionBtn} onClick={handleDeploy} disabled={isDeploying}>
+                                {isDeploying ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />}
+                                {isDeploying ? "Deploying..." : "Deploy to Edge"}
                             </button>
                         )}
                     </div>
@@ -601,69 +1111,201 @@ export default function TrainStudio() {
                             <Plus size={16} />
                         </button>
                     </div>
-                    <div className={styles.classContent}>
-                        {classes.map((cls) => (
-                            <div
-                                key={cls.id}
-                                className={`${styles.classItem} ${activeClassId === cls.id ? styles.classItemActive : ''}`}
-                            >
-                                <div className="flex items-center justify-between mb-2">
-                                    <input
-                                        className={styles.classInput}
-                                        value={cls.name}
-                                        onChange={(e) => updateClassName(cls.id, e.target.value)}
-                                    />
-                                    <button
-                                        onClick={() => removeClass(cls.id)}
-                                        className="opacity-20 hover:opacity-100 transition-opacity"
-                                    >
-                                        <Minus size={14} />
-                                    </button>
-                                </div>
+                    <div className={styles.sidebarTabs}>
+                        <button
+                            className={`${styles.tabBtn} ${sidebarTab === "dataset" ? styles.tabActive : ""}`}
+                            onClick={() => setSidebarTab("dataset")}
+                        >
+                            Dataset
+                        </button>
+                        <button
+                            className={`${styles.tabBtn} ${sidebarTab === "config" ? styles.tabActive : ""}`}
+                            onClick={() => setSidebarTab("config")}
+                        >
+                            Configuration
+                        </button>
+                    </div>
 
-                                {/* Sample thumbnails */}
-                                <div className={styles.sampleGrid}>
-                                    {cls.samples.slice(0, 8).map((sample) => (
-                                        <div key={sample.id} className={styles.sampleThumb}>
-                                            <img src={sample.imageBase64} alt="sample" />
+                    <div className={styles.classContent}>
+                        {sidebarTab === "dataset" ? (
+                            <>
+                                {classes.map((cls) => (
+                                    <div
+                                        key={cls.id}
+                                        className={`${styles.classItem} ${activeClassId === cls.id ? styles.classItemActive : ''}`}
+                                    >
+                                        <div className="flex items-center justify-between mb-2">
+                                            <input
+                                                className={styles.classInput}
+                                                value={cls.name}
+                                                onChange={(e) => updateClassName(cls.id, e.target.value)}
+                                            />
                                             <button
-                                                className={styles.sampleRemove}
-                                                onClick={() => removeSample(cls.id, sample.id)}
+                                                onClick={() => removeClass(cls.id)}
+                                                className="opacity-20 hover:opacity-100 transition-opacity"
                                             >
-                                                <X size={10} />
+                                                <Minus size={14} />
                                             </button>
                                         </div>
-                                    ))}
-                                    {cls.samples.length > 8 && (
-                                        <div className={styles.sampleMore}>+{cls.samples.length - 8}</div>
-                                    )}
+
+                                        {/* Sample thumbnails */}
+                                        <div className={styles.sampleGrid}>
+                                            {cls.samples.slice(0, 8).map((sample) => (
+                                                <div key={sample.id} className={styles.sampleThumb}>
+                                                    <Image 
+                                                        src={sample.imageBase64} 
+                                                        alt="sample" 
+                                                        width={40} 
+                                                        height={40} 
+                                                        unoptimized 
+                                                    />
+                                                    <button
+                                                        className={styles.sampleRemove}
+                                                        onClick={() => removeSample(cls.id, sample.id)}
+                                                    >
+                                                        <X size={10} />
+                                                    </button>
+                                                </div>
+                                            ))}
+                                            {cls.samples.length > 8 && (
+                                                <div className={styles.sampleMore}>+{cls.samples.length - 8}</div>
+                                            )}
+                                        </div>
+
+                                        <div className="flex gap-2 mt-3">
+                                            <button
+                                                className={styles.actionBtn}
+                                                onClick={() => {
+                                                    setActiveClassId(cls.id);
+                                                    if (!isCameraActive) startCamera();
+                                                }}
+                                            >
+                                                <Camera size={14} /> {activeClassId === cls.id ? 'Active' : 'Select'}
+                                            </button>
+                                            {activeClassId === cls.id && isCameraActive && (
+                                                <button
+                                                    className={`${styles.actionBtn} ${styles.captureBtn}`}
+                                                    onClick={() => captureFrame(cls.id)}
+                                                >
+                                                    <Sparkles size={14} /> Capture
+                                                </button>
+                                            )}
+                                        </div>
+
+                                        <div className={styles.sampleCount}>
+                                            {cls.samples.length} samples {cls.samples.length < 5 && <span className="text-orange-500">(min 5)</span>}
+                                        </div>
+                                    </div>
+                                ))}
+                                <button className={styles.addClassBtn} onClick={addClass}>
+                                    <Plus size={16} /> Add Archetype
+                                </button>
+                            </>
+                        ) : (
+                            <div className={styles.configArea}>
+                                <div className={styles.configGroup}>
+                                    <label>Training Intensity (Epochs)</label>
+                                    <input
+                                        type="range" min="10" max="100"
+                                        value={trainingConfig.epochs}
+                                        onChange={(e) => setTrainingConfig({ ...trainingConfig, epochs: parseInt(e.target.value) })}
+                                    />
+                                    <span>{trainingConfig.epochs} iterations</span>
                                 </div>
 
-                                <div className="flex gap-2 mt-3">
-                                    <button
-                                        className={styles.actionBtn}
-                                        onClick={() => {
-                                            setActiveClassId(cls.id);
-                                            if (!isCameraActive) startCamera();
-                                        }}
+                                <div className={styles.configGroup}>
+                                    <label>Learning Rate</label>
+                                    <select
+                                        value={trainingConfig.learningRate}
+                                        onChange={(e) => setTrainingConfig({ ...trainingConfig, learningRate: parseFloat(e.target.value) })}
                                     >
-                                        <Camera size={14} /> {activeClassId === cls.id ? 'Active' : 'Select'}
-                                    </button>
-                                    {activeClassId === cls.id && isCameraActive && (
-                                        <button
-                                            className={`${styles.actionBtn} ${styles.captureBtn}`}
-                                            onClick={() => captureFrame(cls.id)}
-                                        >
-                                            <Sparkles size={14} /> Capture
-                                        </button>
-                                    )}
+                                        <option value="0.01">Fast (0.01)</option>
+                                        <option value="0.001">Balanced (0.001)</option>
+                                        <option value="0.0001">Precise (0.0001)</option>
+                                    </select>
                                 </div>
 
-                                <div className={styles.sampleCount}>
-                                    {cls.samples.length} samples {cls.samples.length < 5 && <span className="text-orange-500">(min 5)</span>}
-                                </div>
+                                {stage === "inference" ? (
+                                    <div style={{
+                                        padding: "24px",
+                                        background: "rgba(16, 185, 129, 0.05)",
+                                        borderRadius: "var(--radius-lg)",
+                                        border: "1px solid rgba(16, 185, 129, 0.2)",
+                                        display: "flex",
+                                        flexDirection: "column",
+                                        gap: "16px",
+                                        marginTop: "12px"
+                                    }}>
+                                        <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+                                            <div style={{
+                                                width: "32px",
+                                                height: "32px",
+                                                borderRadius: "50%",
+                                                background: "rgba(16, 185, 129, 0.1)",
+                                                display: "flex",
+                                                alignItems: "center",
+                                                justifyContent: "center",
+                                                color: "#10B981"
+                                            }}>
+                                                <Eye size={16} />
+                                            </div>
+                                            <div>
+                                                <div style={{ fontSize: "0.65rem", fontWeight: "700", textTransform: "uppercase", letterSpacing: "0.1em", color: "#10B981" }}>
+                                                    Live Mode Active
+                                                </div>
+                                                <div style={{ fontSize: "0.85rem", fontWeight: "600", color: "var(--text-primary)" }}>
+                                                    Brain is monitoring
+                                                </div>
+                                            </div>
+                                        </div>
+                                        {prediction && (
+                                            <div style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>
+                                                Current: <strong>{prediction.label}</strong> ({(prediction.confidence * 100).toFixed(0)}%)
+                                            </div>
+                                        )}
+                                        <button
+                                            className={styles.metricsBtn}
+                                            onClick={() => {
+                                                stopInference();
+                                                setStage("collecting");
+                                            }}
+                                            style={{ marginTop: "8px" }}
+                                        >
+                                            <Square size={14} /> Stop Monitoring
+                                        </button>
+                                    </div>
+                                ) : (
+                                    <ReadinessCheckPanel
+                                        classes={classes}
+                                        onTrain={startTraining}
+                                    />
+                                )}
+
+                                {!!trainedModel && (
+                                    <>
+                                        <button
+                                            className={styles.metricsBtn}
+                                            onClick={() => setShowMetrics(true)}
+                                        >
+                                            <BarChart2 size={16} /> View Performance Report
+                                        </button>
+
+                                        {stage !== "inference" && (
+                                            <button
+                                                className={`${styles.actionBtn} ${styles.captureBtn}`}
+                                                onClick={() => {
+                                                    setStage("inference");
+                                                    startInference();
+                                                }}
+                                                style={{ marginTop: '8px' }}
+                                            >
+                                                <Eye size={16} /> Start Inference
+                                            </button>
+                                        )}
+                                    </>
+                                )}
                             </div>
-                        ))}
+                        )}
                     </div>
 
                     {/* Training status */}
@@ -689,16 +1331,15 @@ export default function TrainStudio() {
                 {/* Viewport */}
                 <div className={styles.viewport}>
                     <div className={styles.videoArea}>
-                        {/* Camera view */}
-                        {isCameraActive && (
-                            <video
-                                ref={cameraRef}
-                                className={styles.cameraFeed}
-                                autoPlay
-                                playsInline
-                                muted
-                            />
-                        )}
+                        {/* Camera view - always rendered but hidden when not active */}
+                        <video
+                            ref={cameraRef}
+                            className={styles.cameraFeed}
+                            autoPlay
+                            playsInline
+                            muted
+                            style={{ display: isCameraActive ? 'block' : 'none' }}
+                        />
 
                         {/* Video preview */}
                         {videoPreviewUrl && !isCameraActive && (
@@ -712,10 +1353,37 @@ export default function TrainStudio() {
 
                         {/* Idle state */}
                         {!isCameraActive && !videoPreviewUrl && (
-                            <div className="text-center">
-                                <MonitorPlay size={40} className="mx-auto mb-4 opacity-10" />
-                                <p className="text-sm font-medium opacity-40 mb-4">Upload video or capture samples</p>
-                                <div className="flex gap-3 justify-center">
+                            <div style={{
+                                display: 'flex',
+                                flexDirection: 'column',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                minHeight: '300px',
+                                padding: '40px'
+                            }}>
+                                <div style={{
+                                    width: '64px',
+                                    height: '64px',
+                                    borderRadius: '16px',
+                                    background: 'rgba(0,0,0,0.03)',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    marginBottom: '20px'
+                                }}>
+                                    <MonitorPlay size={28} style={{ opacity: 0.25 }} />
+                                </div>
+                                <p style={{
+                                    fontSize: '0.9rem',
+                                    fontWeight: 500,
+                                    color: 'var(--text-secondary)',
+                                    opacity: 0.7,
+                                    marginBottom: '24px',
+                                    textAlign: 'center'
+                                }}>
+                                    Upload a video or start camera to collect samples
+                                </p>
+                                <div style={{ display: 'flex', gap: '12px' }}>
                                     <button
                                         className={styles.actionBtn}
                                         onClick={() => fileInputRef.current?.click()}
@@ -723,7 +1391,7 @@ export default function TrainStudio() {
                                         <Upload size={16} /> Upload Video
                                     </button>
                                     <button
-                                        className={styles.actionBtn}
+                                        className={`${styles.actionBtn} ${styles.captureBtn}`}
                                         onClick={startCamera}
                                     >
                                         <Camera size={16} /> Start Camera
@@ -734,8 +1402,49 @@ export default function TrainStudio() {
                                     type="file"
                                     accept="video/mp4,video/webm,video/quicktime"
                                     onChange={handleVideoUpload}
-                                    className="hidden"
+                                    className={styles.hidden}
                                 />
+                            </div>
+                        )}
+
+                        {/* Loading/Analyzing overlay */}
+                        {(stage === "analyzing" || stage === "training") && (
+                            <div style={{
+                                position: 'absolute',
+                                inset: 0,
+                                background: 'rgba(255,255,255,0.95)',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                gap: '16px',
+                                zIndex: 10
+                            }}>
+                                <div style={{
+                                    width: '48px',
+                                    height: '48px',
+                                    border: '3px solid rgba(0,0,0,0.1)',
+                                    borderTopColor: 'var(--primary)',
+                                    borderRadius: '50%',
+                                    animation: 'spin 1s linear infinite'
+                                }} />
+                                <div style={{
+                                    fontSize: '0.9rem',
+                                    fontWeight: 600,
+                                    color: 'var(--text-primary)'
+                                }}>
+                                    {stage === "analyzing" ? "Analyzing video..." : "Training model..."}
+                                </div>
+                                <div style={{
+                                    fontSize: '0.75rem',
+                                    color: 'var(--text-secondary)',
+                                    maxWidth: '280px',
+                                    textAlign: 'center'
+                                }}>
+                                    {stage === "analyzing"
+                                        ? "Gemini is detecting objects and extracting samples"
+                                        : "Building your neural network"}
+                                </div>
                             </div>
                         )}
 
@@ -800,6 +1509,16 @@ export default function TrainStudio() {
                         </div>
                     </div>
                 </div>
+
+                {/* Modals & Overlays */}
+                <AnimatePresence>
+                    {showMetrics && trainingMetrics && (
+                        <TrainingMetricsPanel
+                            metrics={trainingMetrics}
+                            onClose={() => setShowMetrics(false)}
+                        />
+                    )}
+                </AnimatePresence>
             </main>
         </div>
     );

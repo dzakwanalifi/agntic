@@ -46,7 +46,7 @@ export async function runPipeline(
 
     let videoAnalysis: VideoAnalysisResult;
     try {
-        videoAnalysis = await analyzeVideoFromBase64(videoBase64);
+        videoAnalysis = await analyzeVideoFromBase64(videoBase64, "video/mp4");
         emit("videoAnalyzer", "done", `Found ${videoAnalysis.classes.length} classes`, 25, videoAnalysis);
     } catch (error) {
         emit("videoAnalyzer", "error", `Analysis failed: ${error}`, 0);

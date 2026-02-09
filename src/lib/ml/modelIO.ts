@@ -290,13 +290,78 @@ export async function modelToBase64(model: tf.LayersModel): Promise<{
 }> {
     const { modelJson, weights } = await exportModel(model);
 
-    // Convert weights ArrayBuffer to base64
-    const weightsBase64 = btoa(
-        new Uint8Array(weights).reduce((data, byte) => data + String.fromCharCode(byte), "")
-    );
+    // Convert weights ArrayBuffer to base64 efficiently
+    const uint8 = new Uint8Array(weights);
+    let binary = "";
+    const len = uint8.byteLength;
+    const CHUNK_SIZE = 0x8000; // 32KB chunks to avoid stack limits
+
+    for (let i = 0; i < len; i += CHUNK_SIZE) {
+        binary += String.fromCharCode.apply(null, Array.from(uint8.subarray(i, i + CHUNK_SIZE)));
+    }
+    const weightsBase64 = btoa(binary);
 
     return {
         modelJson: JSON.stringify(modelJson),
         weightsBase64,
     };
+}
+
+/**
+ * Serialize model for cloud storage
+ */
+export async function serializeModelForCloud(
+    model: tf.LayersModel,
+    classes: string[]
+) {
+    const { modelJson, weightsBase64 } = await modelToBase64(model);
+    return {
+        modelJson,
+        weightsBase64,
+        classes,
+        timestamp: Date.now()
+    };
+}
+
+interface CloudModelBundle {
+    modelJson?: string | object;
+    weightsBase64?: string;
+    class_name?: string;
+    modelTopology?: object;
+    classes?: string[];
+    timestamp?: number;
+}
+
+/**
+ * Deserialize model from cloud storage data
+ */
+export async function deserializeModelFromCloud(data: CloudModelBundle) {
+    if (!data) throw new Error("No model data provided");
+
+    // Detect if we received a raw Keras JSON instead of our bundle
+    const isRawKeras = data.class_name === "Sequential" || !!data.modelTopology;
+
+    if (isRawKeras || !data.modelJson || !data.weightsBase64) {
+        console.error("Incompatible model format detected:", {
+            isRawKeras,
+            hasModelJson: !!data.modelJson,
+            hasWeights: !!data.weightsBase64
+        });
+        throw new Error("Invalid model format. This project contains an older or partial brain that is incompatible. Please retrain and redeploy.");
+    }
+
+    const modelJson = typeof data.modelJson === 'string'
+        ? JSON.parse(data.modelJson)
+        : data.modelJson;
+
+    // Memory efficient base64 decoding for large weights
+    const binary = atob(data.weightsBase64);
+    const len = binary.length;
+    const bytes = new Uint8Array(len);
+    for (let i = 0; i < len; i++) {
+        bytes[i] = binary.charCodeAt(i);
+    }
+    const weightsBuffer = bytes.buffer;
+
+    return await importModel(modelJson, weightsBuffer);
 }

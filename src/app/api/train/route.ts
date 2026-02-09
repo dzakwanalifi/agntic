@@ -1,6 +1,8 @@
+export const dynamic = "force-dynamic";
 import { NextRequest, NextResponse } from "next/server";
 import { getTrainingSamples, updateProject, createModel } from "@/lib/firebase/firestore";
 import { uploadModelFile } from "@/lib/firebase/storage";
+import { checkRateLimit } from "@/lib/ml/limiter";
 import { v4 as uuidv4 } from "uuid";
 
 export const runtime = "nodejs";
@@ -10,6 +12,12 @@ export const maxDuration = 300; // 5 minutes for training
 // This endpoint saves the trained model to Firebase
 
 export async function POST(request: NextRequest) {
+    // 1. Rate Limiting Check
+    const { success, error } = await checkRateLimit(request);
+    if (!success) {
+        return NextResponse.json({ error }, { status: 429 });
+    }
+
     try {
         const body = await request.json();
         const { projectId, userId, modelJson, weightsBase64, classes, accuracy, name } = body;
@@ -67,6 +75,12 @@ export async function POST(request: NextRequest) {
 
 // Get training samples for a project
 export async function GET(request: NextRequest) {
+    // 1. Rate Limiting Check
+    const { success, error } = await checkRateLimit(request);
+    if (!success) {
+        return NextResponse.json({ error }, { status: 429 });
+    }
+
     try {
         const { searchParams } = new URL(request.url);
         const projectId = searchParams.get("projectId");

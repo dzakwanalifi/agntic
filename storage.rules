@@ -1,22 +1,19 @@
 rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
-    // Videos - allow authenticated users to upload
+    // Videos - allow public access for hackathon/development
     match /videos/{userId}/{projectId}/{allPaths=**} {
-      allow read: if true;
-      allow write: if request.auth != null && request.auth.uid == userId;
+      allow read, write: if true;
     }
     
-    // Training images - allow authenticated users to upload
+    // Training images - allow public access for hackathon/development
     match /training/{userId}/{projectId}/{allPaths=**} {
-      allow read: if true;
-      allow write: if request.auth != null && request.auth.uid == userId;
+      allow read, write: if true;
     }
     
-    // Models - allow authenticated users to upload
-    match /models/{userId}/{modelId}/{allPaths=**} {
-      allow read: if true;
-      allow write: if request.auth != null && request.auth.uid == userId;
+    // Models - allow public access for hackathon/development
+    match /models/{allPaths=**} {
+      allow read, write: if true;
     }
     
     // For demo/development - allow all access (REMOVE IN PRODUCTION!)

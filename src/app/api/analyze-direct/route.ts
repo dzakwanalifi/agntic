@@ -1,12 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
+export const dynamic = "force-dynamic";
 import {
-    analyzeVideoFromUri,
     analyzeVideoFromBase64,
-    processVideoForTraining,
-    type VideoAnalysisResult,
-    type ExtractedSample
+    processVideoForTrainingInline
 } from "@/lib/gemini/agents/videoAnalyzer";
-import { gemini } from "@/lib/gemini/client";
+import { checkRateLimit } from "@/lib/ml/limiter";
 import type { ApiResponse } from "@/types";
 import { writeFile, unlink } from "fs/promises";
 import { tmpdir } from "os";
@@ -15,11 +13,6 @@ import { randomUUID } from "crypto";
 
 export const runtime = "nodejs";
 export const maxDuration = 300; // 5 minutes for video analysis
-
-interface AnalysisResponse {
-    analysis: VideoAnalysisResult;
-    samples: ExtractedSample[];
-}
 
 /**
  * Direct video analysis endpoint with Agentic Vision
@@ -31,94 +24,86 @@ interface AnalysisResponse {
  * 4. Return classes and cropped training images
  */
 export async function POST(request: NextRequest) {
+    // 1. Rate Limiting Check
+    const { success, error } = await checkRateLimit(request);
+    if (!success) {
+        return NextResponse.json<ApiResponse<null>>(
+            { success: false, error },
+            { status: 429 }
+        );
+    }
+
     let tempFilePath: string | null = null;
 
     try {
-        const body = await request.json();
-        const { videoBase64, mimeType = "video/mp4", extractSamples = false } = body;
+        const contentType = request.headers.get("content-type") || "";
+        let videoFile: File | null = null;
+        let videoUrl: string | null = null;
+        let extractSamples = false;
+        let classes: string[] = [];
 
-        if (!videoBase64) {
-            return NextResponse.json<ApiResponse<null>>(
-                { success: false, error: "Video base64 data is required" },
-                { status: 400 }
-            );
+        if (contentType.includes("application/json")) {
+            const body = await request.json();
+            videoUrl = body.videoUrl;
+            extractSamples = body.extractSamples === true;
+            classes = body.classes || [];
+        } else {
+            const formData = await request.formData();
+            videoFile = formData.get("video") as File | null;
+            videoUrl = formData.get("videoUrl") as string | null;
+            extractSamples = formData.get("extractSamples") === "true";
+            const classesJson = formData.get("classes") as string;
+            
+            if (classesJson) {
+                try {
+                    classes = JSON.parse(classesJson);
+                } catch {
+                    classes = [];
+                }
+            }
+        }
+        
+        let videoBuffer: Buffer;
+        let mimeType = "video/mp4";
+
+        if (videoUrl) {
+            console.log(`Fetching video from URL: ${videoUrl}`);
+            const res = await fetch(videoUrl);
+            if (!res.ok) throw new Error(`Failed to fetch video: ${res.statusText}`);
+            videoBuffer = Buffer.from(await res.arrayBuffer());
+            mimeType = res.headers.get("content-type") || "video/mp4";
+        } else if (videoFile) {
+            videoBuffer = Buffer.from(await videoFile.arrayBuffer());
+            mimeType = videoFile.type || "video/mp4";
+        } else {
+            return NextResponse.json({ success: false, error: "Video required" }, { status: 400 });
         }
 
-        // Calculate size to determine upload method
-        const videoBuffer = Buffer.from(videoBase64, "base64");
         const sizeInMB = videoBuffer.length / (1024 * 1024);
+        console.log(`Processing ${sizeInMB.toFixed(2)}MB video. Inline mode: ON`);
 
-        console.log(`Video size: ${sizeInMB.toFixed(2)}MB`);
+        // We use temp file ONLY for FFmpeg to extract frames locally (much better quality)
+        const ext = mimeType === "video/webm" ? ".webm" : ".mp4";
+        tempFilePath = join(tmpdir(), `gemini-video-${randomUUID()}${ext}`);
+        await writeFile(tempFilePath, videoBuffer);
+        
+        const videoBase64 = videoBuffer.toString("base64");
 
-        // For Phase 1 (analysis only), use inline or File API based on size
         if (!extractSamples) {
-            let result: VideoAnalysisResult;
-
-            if (sizeInMB < 20) {
-                console.log("Using inline base64 for analysis");
-                result = await analyzeVideoFromBase64(videoBase64, mimeType);
-            } else {
-                console.log("Using File API for analysis");
-
-                // Write to temp file
-                const ext = mimeType === "video/webm" ? ".webm" : ".mp4";
-                tempFilePath = join(tmpdir(), `gemini-upload-${randomUUID()}${ext}`);
-                await writeFile(tempFilePath, videoBuffer);
-
-                // Upload to Gemini File API
-                const uploadedFile = await gemini.files.upload({
-                    file: tempFilePath,
-                    config: { mimeType }
-                });
-
-                // Wait for processing
-                let fileInfo = uploadedFile;
-                while (fileInfo.state !== "ACTIVE") {
-                    console.log("Processing video...", fileInfo.state);
-                    await new Promise(resolve => setTimeout(resolve, 2000));
-                    fileInfo = await gemini.files.get({ name: fileInfo.name! });
-                }
-
-                console.log("File ready:", fileInfo.uri);
-                result = await analyzeVideoFromUri(fileInfo.uri!, fileInfo.mimeType!);
-            }
-
-            return NextResponse.json<ApiResponse<VideoAnalysisResult>>({
+            console.log("Phase 1: Detecting classes (Inline)");
+            const result = await analyzeVideoFromBase64(videoBase64, mimeType);
+            return NextResponse.json({ success: true, data: result });
+        } else {
+            console.log("Phase 2: Extracting samples (Inline)");
+            const result = await processVideoForTrainingInline(videoBase64, mimeType, tempFilePath, classes);
+            return NextResponse.json({
                 success: true,
-                data: result,
+                data: {
+                    analysis: result.analysis,
+                    samples: result.samples
+                }
             });
         }
-
-        // For Phase 2 (full extraction), always use File API
-        console.log("Full extraction mode - using File API");
-
-        const ext = mimeType === "video/webm" ? ".webm" : ".mp4";
-        tempFilePath = join(tmpdir(), `gemini-upload-${randomUUID()}${ext}`);
-        await writeFile(tempFilePath, videoBuffer);
-
-        // Upload to Gemini File API
-        const uploadedFile = await gemini.files.upload({
-            file: tempFilePath,
-            config: { mimeType }
-        });
-
-        // Wait for processing
-        let fileInfo = uploadedFile;
-        while (fileInfo.state !== "ACTIVE") {
-            console.log("Processing video...", fileInfo.state);
-            await new Promise(resolve => setTimeout(resolve, 2000));
-            fileInfo = await gemini.files.get({ name: fileInfo.name! });
-        }
-
-        console.log("File ready:", fileInfo.uri);
-
-        // Run full pipeline with sample extraction
-        const result = await processVideoForTraining(fileInfo.uri!, fileInfo.mimeType!, tempFilePath || undefined);
-
-        return NextResponse.json<ApiResponse<AnalysisResponse>>({
-            success: true,
-            data: result,
-        });
 
     } catch (error) {
         console.error("Analysis error:", error);

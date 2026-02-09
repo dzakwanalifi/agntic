@@ -3,7 +3,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import { motion } from "framer-motion";
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import styles from "../../page.module.css";
 import { GeistSans } from "geist/font/sans";
 import {
@@ -21,6 +21,8 @@ import {
     ArrowLeft
 } from "lucide-react";
 
+import { LayersModel } from "@tensorflow/tfjs";
+
 export default function InferencePage({ params }: { params: Promise<{ id: string }> }) {
     const [modelId, setModelId] = useState<string>("");
     const [scrolled, setScrolled] = useState(false);
@@ -37,7 +39,7 @@ export default function InferencePage({ params }: { params: Promise<{ id: string
     const videoRef = useRef<HTMLVideoElement>(null);
     const streamRef = useRef<MediaStream | null>(null);
     const inferenceLoopRef = useRef<number | null>(null);
-    const modelRef = useRef<any>(null);
+    const modelRef = useRef<LayersModel | null>(null);
 
     // Handle scroll
     useEffect(() => {
@@ -55,7 +57,7 @@ export default function InferencePage({ params }: { params: Promise<{ id: string
     useEffect(() => {
         if (!modelId) return;
         loadModel();
-    }, [modelId]);
+    }, [modelId, loadModel]);
 
     // Cleanup
     useEffect(() => {
@@ -65,7 +67,7 @@ export default function InferencePage({ params }: { params: Promise<{ id: string
         };
     }, []);
 
-    const loadModel = async () => {
+    const loadModel = useCallback(async () => {
         setIsLoading(true);
         setError(null);
 
@@ -94,7 +96,7 @@ export default function InferencePage({ params }: { params: Promise<{ id: string
             setError(err instanceof Error ? err.message : "Failed to load model");
             setIsLoading(false);
         }
-    };
+    }, [modelId]);
 
     const startCamera = async () => {
         try {
@@ -110,7 +112,7 @@ export default function InferencePage({ params }: { params: Promise<{ id: string
 
             streamRef.current = stream;
             setIsCameraActive(true);
-        } catch (err) {
+        } catch {
             setError("Failed to access camera");
         }
     };
@@ -329,7 +331,7 @@ export default function InferencePage({ params }: { params: Promise<{ id: string
                                         Camera not active
                                     </p>
                                     <p style={{ color: "var(--text-muted)", fontSize: "0.9rem" }}>
-                                        Click "Start Inference" to begin
+                                        Click &quot;Start Inference&quot; to begin
                                     </p>
                                 </div>
                             )}
@@ -574,8 +576,8 @@ export default function InferencePage({ params }: { params: Promise<{ id: string
                         <span className={styles.footerLogoText}>Agntic</span>
                     </div>
                     <div style={{ display: "flex", gap: "32px" }}>
-                        <a href="/">Github</a>
-                        <a href="/">Twitter</a>
+                        <Link href="/">Github</Link>
+                        <Link href="/">Twitter</Link>
                     </div>
                 </div>
             </footer>

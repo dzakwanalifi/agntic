@@ -1,3 +1,4 @@
+export const dynamic = "force-dynamic";
 import { NextRequest, NextResponse } from "next/server";
 import {
     createProject,
@@ -7,12 +8,22 @@ import {
     deleteProject,
 } from "@/lib/firebase/firestore";
 import { deleteProjectFiles } from "@/lib/firebase/storage";
+import { checkRateLimit } from "@/lib/ml/limiter";
 import type { ApiResponse, Project } from "@/types";
 
 export const runtime = "nodejs";
 
 // GET /api/projects?userId=xxx or /api/projects?id=xxx
 export async function GET(request: NextRequest) {
+    // 1. Rate Limiting Check
+    const { success, error } = await checkRateLimit(request);
+    if (!success) {
+        return NextResponse.json<ApiResponse<null>>(
+            { success: false, error },
+            { status: 429 }
+        );
+    }
+
     try {
         const { searchParams } = new URL(request.url);
         const userId = searchParams.get("userId");
@@ -58,6 +69,15 @@ export async function GET(request: NextRequest) {
 
 // POST /api/projects - Create new project
 export async function POST(request: NextRequest) {
+    // 1. Rate Limiting Check
+    const { success, error } = await checkRateLimit(request);
+    if (!success) {
+        return NextResponse.json<ApiResponse<null>>(
+            { success: false, error },
+            { status: 429 }
+        );
+    }
+
     try {
         const body = await request.json();
         const { userId, name, description } = body;
@@ -95,6 +115,15 @@ export async function POST(request: NextRequest) {
 
 // PATCH /api/projects - Update project
 export async function PATCH(request: NextRequest) {
+    // 1. Rate Limiting Check
+    const { success, error } = await checkRateLimit(request);
+    if (!success) {
+        return NextResponse.json<ApiResponse<null>>(
+            { success: false, error },
+            { status: 429 }
+        );
+    }
+
     try {
         const body = await request.json();
         const { id, ...updates } = body;
@@ -128,6 +157,15 @@ export async function PATCH(request: NextRequest) {
 
 // DELETE /api/projects?id=xxx&userId=xxx
 export async function DELETE(request: NextRequest) {
+    // 1. Rate Limiting Check
+    const { success, error } = await checkRateLimit(request);
+    if (!success) {
+        return NextResponse.json<ApiResponse<null>>(
+            { success: false, error },
+            { status: 429 }
+        );
+    }
+
     try {
         const { searchParams } = new URL(request.url);
         const projectId = searchParams.get("id");

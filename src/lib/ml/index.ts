@@ -10,10 +10,14 @@ export {
 // MobileNet feature extraction
 export {
     loadMobileNet,
+    loadCocoSSD,
+    classifyWithMobileNet,
+    detectObjects,
     extractFeatures,
     extractFeaturesFromBase64,
     getFeatureDimension,
     getInputSize,
+    preprocessImage,
     disposeMobileNet,
 } from "./mobilenet";
 
@@ -41,6 +45,8 @@ export {
     listModelsInIndexedDB,
     exportModelAsFiles,
     modelToBase64,
+    serializeModelForCloud,
+    deserializeModelFromCloud,
     type ModelArtifacts,
     type StoredModel,
 } from "./modelIO";

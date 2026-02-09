@@ -56,6 +56,11 @@ predict-image.ts
 training_dataset_*/
 local_model*/
 training_log.txt
+build_log*.txt
+DEPLOYMENT_GUIDE.md
+cloudbuild.yaml
+deploy.sh
+deploy.bat
 *.mp4
 *.webm
 /tmp/

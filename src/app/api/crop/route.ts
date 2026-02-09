@@ -1,7 +1,9 @@
+export const dynamic = "force-dynamic";
 import { NextRequest, NextResponse } from "next/server";
 import { detectMultipleClasses } from "@/lib/gemini/agents/visionCropper";
 import { uploadBase64Image } from "@/lib/firebase/storage";
 import { addTrainingSamples, updateProject } from "@/lib/firebase/firestore";
+import { checkRateLimit } from "@/lib/ml/limiter";
 import type { ApiResponse, TrainingSample, CropResult } from "@/types";
 
 export const runtime = "nodejs";
@@ -24,6 +26,15 @@ interface CropResponse {
 }
 
 export async function POST(request: NextRequest) {
+    // 1. Rate Limiting Check
+    const { success, error } = await checkRateLimit(request);
+    if (!success) {
+        return NextResponse.json<ApiResponse<null>>(
+            { success: false, error },
+            { status: 429 }
+        );
+    }
+
     try {
         const body: CropRequest = await request.json();
         const { projectId, userId, frames } = body;

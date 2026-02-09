@@ -47,7 +47,6 @@ body {
   /* Font Aliases - must be here to see Next.js variables on body */
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
-  --font-pixel: var(--font-geist-pixel-square);
 
   background: var(--bg-primary);
   color: var(--text-primary);

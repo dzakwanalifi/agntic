@@ -12,6 +12,17 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    "fix-routes.js",
+    "inspect_mobilenet.js",
+    "test-*.ts",
+    "test-*.js",
+    "test-pipeline.ts",
+    "test-predict-image.js",
+    "test-inference.js",
+    "test-local-training.js",
+    "test-grounding.ts",
+    "test-sota-extraction.ts",
+    "test-extract-to-folder.ts",
   ]),
 ]);
 

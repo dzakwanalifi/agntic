@@ -1,21 +1,26 @@
 import { adminDb } from "./admin";
 import type { Project, Model, TrainingSample, User } from "@/types";
-import { FieldValue } from "firebase-admin/firestore";
+import { FieldValue, QueryDocumentSnapshot } from "firebase-admin/firestore";
 
 // ============================================
 // Projects Collection
 // ============================================
 
-const projectsRef = adminDb.collection("projects");
-const modelsRef = adminDb.collection("models");
-const samplesRef = adminDb.collection("samples");
-const usersRef = adminDb.collection("users");
+// Safe check for build phase
+const isBuild = process.env.NEXT_PHASE === "phase-production-build" || !adminDb;
+
+const getProjectsRef = () => adminDb?.collection("projects");
+const getModelsRef = () => adminDb?.collection("models");
+const getSamplesRef = () => adminDb?.collection("samples");
+const getUsersRef = () => adminDb?.collection("users");
 
 export async function createProject(
     data: Omit<Project, "id" | "createdAt" | "updatedAt">
 ): Promise<Project> {
+    if (isBuild) return {} as Project;
+
     const now = new Date();
-    const docRef = await projectsRef.add({
+    const docRef = await getProjectsRef()!.add({
         ...data,
         createdAt: now,
         updatedAt: now,
@@ -30,7 +35,8 @@ export async function createProject(
 }
 
 export async function getProject(id: string): Promise<Project | null> {
-    const doc = await projectsRef.doc(id).get();
+    if (isBuild) return null;
+    const doc = await getProjectsRef()!.doc(id).get();
     if (!doc.exists) return null;
 
     const data = doc.data()!;
@@ -43,12 +49,13 @@ export async function getProject(id: string): Promise<Project | null> {
 }
 
 export async function getUserProjects(userId: string): Promise<Project[]> {
-    const snapshot = await projectsRef
+    if (isBuild) return [];
+    const snapshot = await getProjectsRef()!
         .where("userId", "==", userId)
         .orderBy("createdAt", "desc")
         .get();
 
-    return snapshot.docs.map((doc) => {
+    return snapshot.docs.map((doc: QueryDocumentSnapshot) => {
         const data = doc.data();
         return {
             id: doc.id,
@@ -63,21 +70,23 @@ export async function updateProject(
     id: string,
     data: Partial<Omit<Project, "id" | "createdAt">>
 ): Promise<void> {
-    await projectsRef.doc(id).update({
+    if (isBuild) return;
+    await getProjectsRef()!.doc(id).update({
         ...data,
         updatedAt: FieldValue.serverTimestamp(),
     });
 }
 
 export async function deleteProject(id: string): Promise<void> {
+    if (isBuild) return;
     // Delete associated samples
-    const samplesSnapshot = await samplesRef
+    const samplesSnapshot = await getSamplesRef()!
         .where("projectId", "==", id)
         .get();
 
     const batch = adminDb.batch();
-    samplesSnapshot.docs.forEach((doc) => batch.delete(doc.ref));
-    batch.delete(projectsRef.doc(id));
+    samplesSnapshot.docs.forEach((doc: QueryDocumentSnapshot) => batch.delete(doc.ref));
+    batch.delete(getProjectsRef()!.doc(id));
 
     await batch.commit();
 }
@@ -89,6 +98,7 @@ export async function deleteProject(id: string): Promise<void> {
 export async function createModel(
     data: Omit<Model, "createdAt"> & { id?: string }
 ): Promise<Model> {
+    if (isBuild) return {} as Model;
     const now = new Date().toISOString();
     const modelData = {
         ...data,
@@ -97,17 +107,18 @@ export async function createModel(
 
     if (data.id) {
         // Use provided ID
-        await modelsRef.doc(data.id).set(modelData);
+        await getModelsRef()!.doc(data.id).set(modelData);
         return { ...modelData, id: data.id } as Model;
     } else {
         // Auto-generate ID
-        const docRef = await modelsRef.add(modelData);
+        const docRef = await getModelsRef()!.add(modelData);
         return { ...modelData, id: docRef.id } as Model;
     }
 }
 
 export async function getModel(id: string): Promise<Model | null> {
-    const doc = await modelsRef.doc(id).get();
+    if (isBuild) return null;
+    const doc = await getModelsRef()!.doc(id).get();
     if (!doc.exists) return null;
 
     const data = doc.data()!;
@@ -119,7 +130,8 @@ export async function getModel(id: string): Promise<Model | null> {
 }
 
 export async function getModelByShareSlug(slug: string): Promise<Model | null> {
-    const snapshot = await modelsRef
+    if (isBuild) return null;
+    const snapshot = await getModelsRef()!
         .where("shareSlug", "==", slug)
         .where("isPublic", "==", true)
         .limit(1)
@@ -137,12 +149,13 @@ export async function getModelByShareSlug(slug: string): Promise<Model | null> {
 }
 
 export async function getUserModels(userId: string): Promise<Model[]> {
-    const snapshot = await modelsRef
+    if (isBuild) return [];
+    const snapshot = await getModelsRef()!
         .where("userId", "==", userId)
         .orderBy("createdAt", "desc")
         .get();
 
-    return snapshot.docs.map((doc) => {
+    return snapshot.docs.map((doc: QueryDocumentSnapshot) => {
         const data = doc.data();
         return {
             id: doc.id,
@@ -153,7 +166,8 @@ export async function getUserModels(userId: string): Promise<Model[]> {
 }
 
 export async function deleteModel(id: string): Promise<void> {
-    await modelsRef.doc(id).delete();
+    if (isBuild) return;
+    await getModelsRef()!.doc(id).delete();
 }
 
 // ============================================
@@ -163,12 +177,13 @@ export async function deleteModel(id: string): Promise<void> {
 export async function addTrainingSamples(
     samples: Omit<TrainingSample, "id" | "createdAt">[]
 ): Promise<TrainingSample[]> {
+    if (isBuild) return [];
     const now = new Date();
     const batch = adminDb.batch();
     const results: TrainingSample[] = [];
 
     for (const sample of samples) {
-        const docRef = samplesRef.doc();
+        const docRef = getSamplesRef()!.doc();
         const sampleWithMeta = {
             ...sample,
             createdAt: now,
@@ -187,12 +202,13 @@ export async function addTrainingSamples(
 export async function getProjectSamples(
     projectId: string
 ): Promise<TrainingSample[]> {
-    const snapshot = await samplesRef
+    if (isBuild) return [];
+    const snapshot = await getSamplesRef()!
         .where("projectId", "==", projectId)
         .orderBy("createdAt", "asc")
         .get();
 
-    return snapshot.docs.map((doc) => {
+    return snapshot.docs.map((doc: QueryDocumentSnapshot) => {
         const data = doc.data();
         return {
             id: doc.id,
@@ -210,7 +226,8 @@ export const getTrainingSamples = getProjectSamples;
 // ============================================
 
 export async function createOrUpdateUser(user: User): Promise<void> {
-    await usersRef.doc(user.uid).set(
+    if (isBuild) return;
+    await getUsersRef()!.doc(user.uid).set(
         {
             ...user,
             createdAt: FieldValue.serverTimestamp(),
@@ -220,7 +237,8 @@ export async function createOrUpdateUser(user: User): Promise<void> {
 }
 
 export async function getUser(uid: string): Promise<User | null> {
-    const doc = await usersRef.doc(uid).get();
+    if (isBuild) return null;
+    const doc = await getUsersRef()!.doc(uid).get();
     if (!doc.exists) return null;
 
     const data = doc.data()!;

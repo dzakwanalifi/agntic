@@ -1,10 +1,21 @@
+export const dynamic = "force-dynamic";
 import { NextRequest, NextResponse } from "next/server";
 import { getModel, getProject } from "@/lib/firebase/firestore";
+import { checkRateLimit } from "@/lib/ml/limiter";
 
 export const runtime = "nodejs";
 
 // Get model info for inference
 export async function GET(request: NextRequest) {
+    // 1. Rate Limiting Check
+    const { success, error } = await checkRateLimit(request);
+    if (!success) {
+        return NextResponse.json(
+            { error },
+            { status: 429 }
+        );
+    }
+
     try {
         const { searchParams } = new URL(request.url);
         const modelId = searchParams.get("modelId");

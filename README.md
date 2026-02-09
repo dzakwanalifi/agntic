@@ -1,36 +1,57 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# 🎬 Agntic - Agentic AI ML Training Platform
 
-## Getting Started
+> **"Train Your AI with Agentic Vision"**
+> A next-generation ML training platform powered by Gemini 3 Flash. Built for the Google Gemini 3 Hackathon.
 
-First, run the development server:
+## 🚀 Overview
 
+Agntic is an **agentic AI-powered machine learning training platform** that allows users to train custom object classifiers from video input. Using **Gemini 3 Flash's Agentic Vision**, Agntic automates the most tedious parts of ML: labeling and preprocessing.
+
+### Why is it "Agentic"?
+Instead of manual labeling, Agntic employs a team of **AI Agents**:
+
+- 🎬 **Video Analyzer**: Watches your video, identifies objects, and transcribes speech.
+- 🔍 **Vision Cropper**: Zooms, inspects, and draws bounding boxes on detected objects.
+- 🧠 **ML Engineer**: Suggests hyperparameters based on your unique dataset.
+- 🚀 **Deployer**: Validates model quality and generates deployment-ready configurations.
+
+## ✨ Key Features
+- **Agentic Vision with Code Execution**: High-precision object location and frame extraction.
+- **Hybrid Uploads**: Direct-to-storage large file handling for 4K video datasets.
+- **Multimodal Understanding**: Dynamic class generation from audio/video context.
+- **TF.js Integration**: Train and export models directly in the browser or on the edge.
+
+## 🛠️ Tech Stack
+- **Frontend**: Next.js 15, Tailwind CSS, Framer Motion, Lucide Icons
+- **Backend**: Node.js, Google Cloud Run, Cloud Build
+- **AI**: Google Gemini 3 Flash (Agentic Vision, Tool Use, JSON Output)
+- **Database/Storage**: Firebase Firestore & Firebase Storage
+- **ML Framework**: TensorFlow.js
+
+## 🚦 Getting Started
+
+### Prerequisites
+- Node.js 20+
+- Google Cloud Project with Gemini API access
+- Firebase Project
+
+### Local Setup
+1. Clone the repository
+2. Install dependencies:
+   ```bash
+   npm install
+   ```
+3. Copy `.env.example` to `.env.local` and fill in your credentials.
+4. Run the development server:
+   ```bash
+   npm run dev
+   ```
+
+## 🚢 Deployment
+Agntic is configured for Google Cloud Run. Deployment is automated via Cloud Build:
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+gcloud builds submit --config cloudbuild.yaml
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
-
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
-
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+---
+Built with ❤️ for the Google Gemini 3 Hackathon.

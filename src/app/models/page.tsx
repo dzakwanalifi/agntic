@@ -16,8 +16,7 @@ import {
     Layers,
     Loader2,
     Plus,
-    FolderOpen,
-    Sparkles
+    FolderOpen
 } from "lucide-react";
 
 interface ModelInfo {
@@ -137,9 +136,9 @@ export default function ModelsPage() {
                     transition={{ duration: 0.8 }}
                     style={{ flex: "none", width: "100%", textAlign: "center" }}
                 >
-                    <div className="inline-flex items-center gap-3 px-5 py-2 rounded-full bg-violet-50 border border-violet-100 mb-8">
-                        <Layers size={16} className="text-violet-600" />
-                        <span className="text-sm font-semibold text-violet-600">Model Gallery</span>
+                    <div className="inline-flex items-center gap-3 px-5 py-2 rounded-full bg-orange-50 border border-orange-100 mb-8">
+                        <Layers size={16} className="text-[#FF5722]" />
+                        <span className="text-sm font-semibold text-[#FF5722]">Model Gallery</span>
                     </div>
                     <h1 className={styles.heroTitle}>
                         Your <span className="gradient-text">Models</span>
@@ -329,8 +328,8 @@ export default function ModelsPage() {
                         <span className={styles.footerLogoText}>Agntic</span>
                     </div>
                     <div style={{ display: "flex", gap: "32px" }}>
-                        <a href="/">Github</a>
-                        <a href="/">Twitter</a>
+                        <Link href="/">Github</Link>
+                        <Link href="/">Twitter</Link>
                     </div>
                 </div>
             </footer>

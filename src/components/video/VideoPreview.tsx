@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useEffect, useState } from "react";
-import { Video, Pause, Play, Volume2, VolumeX, Maximize } from "lucide-react";
+import { Pause, Play, Volume2, VolumeX, Maximize } from "lucide-react";
 
 interface VideoPreviewProps {
     src: string;

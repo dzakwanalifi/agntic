@@ -92,6 +92,7 @@
     font-size: clamp(2.5rem, 8vw, 5rem);
     line-height: 1.1;
     letter-spacing: -0.04em;
+    color: var(--text-primary);
 }
 
 .heroSub {
@@ -209,17 +210,16 @@
     left: 0;
     right: 0;
     height: 1px;
-    background: linear-gradient(90deg, transparent, var(--accent-secondary), transparent);
-    box-shadow: 0 0 10px var(--accent-secondary);
+    background: linear-gradient(90deg, transparent, rgba(0, 0, 0, 0.1), transparent);
 }
 
 .ping {
     position: absolute;
     width: 12px;
     height: 12px;
-    background: var(--accent-secondary);
+    background: var(--accent-primary);
     border-radius: 50%;
-    box-shadow: 0 0 0 4px rgba(255, 87, 34, 0.2);
+    box-shadow: 0 0 0 4px rgba(0, 0, 0, 0.05);
 }
 
 .statsRow {
@@ -247,13 +247,13 @@
 }
 
 .orb1 {
-    background: var(--accent-secondary);
+    background: #E5E7EB;
     top: -100px;
     right: -100px;
 }
 
 .orb2 {
-    background: #FFD600;
+    background: #F3F4F6;
     bottom: -100px;
     left: 10%;
 }

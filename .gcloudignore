@@ -1,0 +1,16 @@
+.gcloudignore
+.git
+.gitignore
+node_modules
+.next
+.env
+.env.*.local
+.env.local
+build_log_*.txt
+*.bat
+*.sh
+*.md
+CHECKLIST.md
+DESIGN_SPEC.md
+IMPLEMENTATION_PLAN.md
+BACKEND_COMPLETE.md

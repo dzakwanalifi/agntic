@@ -1,12 +1,23 @@
+export const dynamic = "force-dynamic";
 import { NextRequest, NextResponse } from "next/server";
 import { uploadVideo } from "@/lib/firebase/storage";
 import { createProject, updateProject } from "@/lib/firebase/firestore";
+import { checkRateLimit } from "@/lib/ml/limiter";
 import type { ApiResponse, Project } from "@/types";
 
 export const runtime = "nodejs";
 export const maxDuration = 60; // 60 seconds timeout
 
 export async function POST(request: NextRequest) {
+    // 1. Rate Limiting Check
+    const { success, error } = await checkRateLimit(request);
+    if (!success) {
+        return NextResponse.json<ApiResponse<null>>(
+            { success: false, error },
+            { status: 429 }
+        );
+    }
+
     try {
         const formData = await request.formData();
         const file = formData.get("video") as File | null;

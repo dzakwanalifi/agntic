@@ -47,7 +47,7 @@ const initialState = {
     logs: [] as AgentState["logs"]
 };
 
-export const useAgentStore = create<AgentState>((set, get) => ({
+export const useAgentStore = create<AgentState>((set) => ({
     ...initialState,
 
     updateAgent: (agent, progress) => set((state) => {

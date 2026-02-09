@@ -1,86 +1,123 @@
 import * as tf from "@tensorflow/tfjs";
 import { initTensorFlow } from "./tensorflow";
+import type { ObjectDetection, DetectedObject } from "@tensorflow-models/coco-ssd";
 
-// MobileNet model instance
-let mobilenetModel: tf.LayersModel | null = null;
-let featureExtractor: tf.LayersModel | null = null;
+// Model instances
+interface MobileNetWrapper {
+    model: tf.GraphModel;
+    infer: (input: tf.Tensor | ImageData | HTMLImageElement | HTMLCanvasElement | HTMLVideoElement, embedding?: boolean) => tf.Tensor;
+    classify: (input: tf.Tensor | ImageData | HTMLImageElement | HTMLCanvasElement | HTMLVideoElement, topk?: number) => Promise<{ className: string; probability: number }[]>;
+}
 
-// MobileNet input size
+let mobilenetWrapper: MobileNetWrapper | null = null;
+let cocoSSDInstance: ObjectDetection | null = null;
+
+// Settings
 const INPUT_SIZE = 224;
-const FEATURE_DIM = 1024; // MobileNetV2 feature dimension
+const FEATURE_DIM = 1280; // MobileNetV2 (alpha 1.0) feature dimension
+
+// Internal node for MobileNetV2 embeddings in GraphModel format
+const V2_EMBEDDING_NODE = 'module_apply_default/MobilenetV2/Logits/AvgPool';
 
 /**
- * Load MobileNet model from TensorFlow Hub
- * Creates a feature extractor from the penultimate layer
+ * MobileNetFeatureExtractor
+ * A wrapper that mimics a tf.LayersModel for feature extraction
+ * Handles both raw images and preprocessed tensors correctly
  */
-export async function loadMobileNet(): Promise<tf.LayersModel> {
-    if (featureExtractor) {
-        return featureExtractor;
+class MobileNetFeatureExtractor {
+    constructor(private wrapper: MobileNetWrapper) { }
+
+    /**
+     * Mimics the predict() method of a tf.LayersModel
+     * Returns the 1280-dimensional feature vector
+     */
+    predict(input: tf.Tensor | ImageData | HTMLImageElement | HTMLCanvasElement | HTMLVideoElement): tf.Tensor {
+        return tf.tidy(() => {
+            // Case 1: Input is already a tensor (likely preprocessed by trainer.ts)
+            if (input instanceof tf.Tensor) {
+                // We use execute() on the internal GraphModel to skip the wrapper's 
+                // own preprocessing and target the correct node.
+                const result = this.wrapper.model.execute(input, V2_EMBEDDING_NODE) as tf.Tensor;
+                return result;
+            }
+
+            // Case 2: Input is raw pixels (ImageData, Image, Video, etc.)
+            // We use the wrapper's optimized infer() method which handles conversion and normalization
+            return this.wrapper.infer(input, true);
+        });
     }
 
+    dispose() {
+        if (this.wrapper && this.wrapper.model) {
+            this.wrapper.model.dispose();
+        }
+    }
+}
+
+/**
+ * Internal helper to get the mobileNet wrapper from official package
+ */
+async function getWrapper(): Promise<MobileNetWrapper> {
+    if (mobilenetWrapper) return mobilenetWrapper;
     await initTensorFlow();
 
-    console.log("Loading MobileNetV2...");
+    // Official package is the best practice for stable and CORS-friendly model loading
+    const mobilenet = await import("@tensorflow-models/mobilenet");
 
-    // Load MobileNetV2 from TensorFlow.js model
-    mobilenetModel = await tf.loadLayersModel(
-        "https://storage.googleapis.com/tfjs-models/tfjs/mobilenet_v2_1.0_224/model.json"
-    );
+    // Load MobileNetV2 with alpha 1.0
+    mobilenetWrapper = await mobilenet.load({
+        version: 2,
+        alpha: 1.0
+    }) as unknown as MobileNetWrapper;
 
-    // Get feature extractor (up to global average pooling layer)
-    // Find the layer before softmax
-    const featureLayer = mobilenetModel.getLayer("global_average_pooling2d");
-    featureExtractor = tf.model({
-        inputs: mobilenetModel.inputs,
-        outputs: featureLayer.output as tf.SymbolicTensor,
-    });
-
-    console.log("MobileNetV2 loaded successfully");
-    return featureExtractor;
+    return mobilenetWrapper;
 }
 
 /**
- * Preprocess image for MobileNet
- * Resizes to 224x224 and normalizes to [-1, 1]
+ * Load MobileNetV2 feature extractor
  */
-export function preprocessImage(image: tf.Tensor3D): tf.Tensor4D {
-    return tf.tidy(() => {
-        // Resize to 224x224
-        const resized = tf.image.resizeBilinear(image, [INPUT_SIZE, INPUT_SIZE]);
-
-        // Normalize to [-1, 1] (MobileNet expects this)
-        const normalized = resized.div(127.5).sub(1);
-
-        // Add batch dimension
-        return normalized.expandDims(0) as tf.Tensor4D;
-    });
+export async function loadMobileNet(): Promise<MobileNetFeatureExtractor> {
+    const wrapper = await getWrapper();
+    return new MobileNetFeatureExtractor(wrapper);
 }
 
 /**
- * Extract features from an image using MobileNet
+ * Load COCO-SSD for object detection
+ */
+export async function loadCocoSSD() {
+    if (cocoSSDInstance) return cocoSSDInstance;
+    await initTensorFlow();
+    const coco = await import("@tensorflow-models/coco-ssd");
+    cocoSSDInstance = await coco.load();
+    if (!cocoSSDInstance) throw new Error("Failed to load COCO-SSD");
+    return cocoSSDInstance;
+}
+
+/**
+ * Detect objects using COCO-SSD
+ */
+export async function detectObjects(
+    imageData: ImageData | HTMLImageElement | HTMLCanvasElement | HTMLVideoElement
+): Promise<{ class: string, score: number, bbox: number[] }[]> {
+    const model = await loadCocoSSD();
+    if (!model) throw new Error("Detection model not loaded");
+    const results = await model.detect(imageData);
+    return results.map((r: DetectedObject) => ({
+        class: r.class,
+        score: r.score,
+        bbox: r.bbox as number[]
+    }));
+}
+
+/**
+ * Extract features from an image
  */
 export async function extractFeatures(
-    imageData: ImageData | HTMLImageElement | HTMLCanvasElement
+    imageData: ImageData | HTMLImageElement | HTMLCanvasElement | HTMLVideoElement | tf.Tensor3D
 ): Promise<tf.Tensor1D> {
-    const model = await loadMobileNet();
-
+    const extractor = await loadMobileNet();
     return tf.tidy(() => {
-        // Convert to tensor
-        let imageTensor: tf.Tensor3D;
-
-        if (imageData instanceof ImageData) {
-            imageTensor = tf.browser.fromPixels(imageData);
-        } else {
-            imageTensor = tf.browser.fromPixels(imageData);
-        }
-
-        // Preprocess
-        const preprocessed = preprocessImage(imageTensor);
-
-        // Extract features
-        const features = model.predict(preprocessed) as tf.Tensor2D;
-
-        // Remove batch dimension
+        const features = extractor.predict(imageData) as tf.Tensor;
         return features.squeeze() as tf.Tensor1D;
     });
 }
@@ -92,7 +129,6 @@ export async function extractFeaturesFromBase64(base64: string): Promise<tf.Tens
     return new Promise((resolve, reject) => {
         const img = new Image();
         img.crossOrigin = "anonymous";
-
         img.onload = async () => {
             try {
                 const features = await extractFeatures(img);
@@ -101,37 +137,53 @@ export async function extractFeaturesFromBase64(base64: string): Promise<tf.Tens
                 reject(error);
             }
         };
-
         img.onerror = () => reject(new Error("Failed to load image"));
-        img.src = `data:image/jpeg;base64,${base64}`;
+        img.src = base64.startsWith("data:") ? base64 : `data:image/jpeg;base64,${base64}`;
     });
 }
 
 /**
- * Get the feature dimension
+ * General image classification using the base model (1001 classes)
  */
+export async function classifyWithMobileNet(
+    imageData: ImageData | HTMLImageElement | HTMLCanvasElement | HTMLVideoElement,
+    topK: number = 5
+) {
+    const wrapper = await getWrapper();
+    return await wrapper.classify(imageData, topK);
+}
+
+/**
+ * Preprocess image for MobileNet (normalization to [-1, 1])
+ */
+export function preprocessImage(image: tf.Tensor3D): tf.Tensor4D {
+    return tf.tidy(() => {
+        const resized = tf.image.resizeBilinear(image, [INPUT_SIZE, INPUT_SIZE]);
+        const normalized = resized.div(127.5).sub(1);
+        return normalized.expandDims(0) as tf.Tensor4D;
+    });
+}
+
+/**
+ * Dispose models
+ */
+export function disposeMobileNet(): void {
+    if (mobilenetWrapper) {
+        if (mobilenetWrapper.model) mobilenetWrapper.model.dispose();
+        mobilenetWrapper = null;
+    }
+}
+
+export function disposeCocoSSD() {
+    if (cocoSSDInstance) {
+        cocoSSDInstance = null;
+    }
+}
+
 export function getFeatureDimension(): number {
     return FEATURE_DIM;
 }
 
-/**
- * Get input size required by MobileNet
- */
 export function getInputSize(): number {
     return INPUT_SIZE;
-}
-
-/**
- * Dispose MobileNet model to free memory
- */
-export function disposeMobileNet(): void {
-    if (featureExtractor) {
-        featureExtractor.dispose();
-        featureExtractor = null;
-    }
-    if (mobilenetModel) {
-        mobilenetModel.dispose();
-        mobilenetModel = null;
-    }
-    console.log("MobileNet disposed");
 }
