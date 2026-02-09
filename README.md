@@ -1,25 +1,32 @@
-# 🎬 Agntic
+# 🎬 Agntic: Agentic Video-to-Classifier Studio
 
 [![Next.js](https://img.shields.io/badge/Next.js-15+-000000?style=for-the-badge&logo=next.js&logoColor=white)](https://nextjs.org/)
 [![Gemini 3 Flash](https://img.shields.io/badge/Gemini_3_Flash-AI-4285F4?style=for-the-badge&logo=google&logoColor=white)](https://deepmind.google/technologies/gemini/)
 [![TensorFlow.js](https://img.shields.io/badge/TensorFlow.js-ML-FF6F00?style=for-the-badge&logo=tensorflow&logoColor=white)](https://www.tensorflow.org/js)
-[![Cloud Run](https://img.shields.io/badge/Cloud_Run-Deployed-4285F4?style=for-the-badge&logo=google-cloud&logoColor=white)](https://cloud.google.com/run)
+[![Cloud Run](https://img.shields.io/badge/Cloud_Run-Deployed-4285F4?style=for-the-badge&logo=google-cloud&logoColor=white)](https://agntic-719405447233.us-central1.run.app/)
+
+![Agntic Hero](./public/OG.png)
 
 > **"Train Your AI with Agentic Vision"**
 > A next-generation ML training platform powered by Gemini 3 Flash. Built specifically for the **Google Gemini 3 Hackathon**.
 
-Agntic is an **autonomous AI-driven machine learning platform** that eliminates the "data drudgery" of computer vision. Instead of manually labeling thousands of images, you simply show a video, talk to the camera, and Agntic's autonomous agents build a deployable model for you in minutes.
+### 🔗 Quick Links
+- 🌐 **[Live Demo Site](https://agntic-719405447233.us-central1.run.app/)**
+- 🎥 **[Video Submission](https://youtu.be/8uTSJtic5VQ)**
+- 📦 **[GitHub Repository](https://github.com/dzakwanalifi/agntic)**
 
 ---
 
+## 💡 The Inspiration
+Machine Learning development is often bottlenecked by the "Data Drudgery"—hours of manual labeling and expensive GPU compute. **Agntic** eliminates these barriers. By leveraging the multimodal reasoning of **Gemini 3 Flash**, we’ve created an autonomous pipeline that turns a simple video into a production-ready vision classifier in minutes, directly in the browser.
+
 ## 🧠 The Agentic Workflow
+Agntic orchestrates a team of specialized AI agents working in a coordinated reasoning loop:
 
-Agntic isn't a chatbot; it's a team of specialized AI agents working in a coordinated loop:
-
-1.  **🎬 Video Analyzer (Gemini 3 Flash)**: Watches your raw video, identifies unique archetypes, and understands the temporal context.
-2.  **🔍 Vision Cropper (Agentic Grounding)**: Uses Gemini's spatial reasoning to zoom into objects, draw high-precision bounding boxes, and extract training samples through automated code execution.
-3.  **🧠 ML Engineer (TF.js Core)**: Analyzes the dataset balance, suggests hyperparameters, and executes transfer learning using MobileNetV2 features.
-4.  **🚀 Deployer (Edge Orchestrator)**: Validates model performance, generates confusion matrices, and prepares the brain for edge deployment.
+1.  **🎬 Video Analyzer (Gemini 3 Flash)**: Scans raw video sequences using Gemini's **1M token context window** to discover unique archetypes and temporal context.
+2.  **🔍 Vision Cropper (Agentic Grounding)**: Employs **Agentic Vision with Code Execution** to zoom into frames, draw high-precision bounding boxes, and extract training samples autonomously.
+3.  **🧠 ML Engineer (TF.js & Logic)**: Audits dataset variety using **Cosine Similarity matrices**, suggests optimal hyperparameters, and monitors training health.
+4.  **🚀 Deployer (Validation)**: Validates model performance, generates confusion matrices, and prepares the model for instant edge deployment.
 
 ---
 
@@ -27,50 +34,43 @@ Agntic isn't a chatbot; it's a team of specialized AI agents working in a coordi
 
 | Landing Page | Studio Dashboard |
 | :---: | :---: |
-| ![Landing](/screenshots/Landing.png) | ![Studio](/screenshots/Studio.png) |
+| ![Landing](./public/screenshots/Landing.png) | ![Studio](./public/screenshots/Studio.png) |
 
 | Project Setup | Model Evaluation |
 | :---: | :---: |
-| ![Project](/screenshots/Project.png) | ![Eval](/screenshots/Eval.png) |
+| ![Project](./public/screenshots/Project.png) | ![Eval](./public/screenshots/Eval.png) |
 
-| Inference Mode | Demo Showcase |
+| Inference Mode | Model Gallery |
 | :---: | :---: |
-| ![Inference](/screenshots/Inference.png) | ![Demo](/screenshots/Demo.png) |
+| ![Inference](./public/screenshots/Inference.png) | ![Models](./public/screenshots/Models.png) |
 
 ---
 
 ## 🚀 Key Technical Highlights
 
 ### 1. Agentic Grounding with Code Execution
-Unlike traditional object detectors, Agntic uses Gemini 3 Flash's **spatial grounding** capabilities to locate objects by time and coordinates ($[ymin, xmin, ymax, xmax]$). It then uses **automated code execution** to crop and normalize these images for training, ensuring zero manual labeling.
+Unlike traditional object detectors, Agntic uses Gemini 3 Flash's **spatial grounding** to locate objects by time and coordinates ($[ymin, xmin, ymax, xmax]$). It then uses **automated code execution** to refine bounding boxes and extract normalized images, ensuring zero manual labeling.
 
-### 2. Hybrid Sequential Video Handling
-To handle large dataset videos (4K/60fps), Agntic implements a **Hybrid Storage Strategy**:
-- Small segments are processed inline via Base64.
-- Large files are automatically offloaded to **Firebase Storage** with a signed-URL handshake to Google Cloud Run, bypassing 413 payload limits.
+### 2. Browser-Native Transfer Learning
+Agntic performs **Transfer Learning** directly in the user's browser using **TensorFlow.js** with WebGL acceleration. This ensures total data privacy (no training data leaves the device) and allows for instant "Vibe-Check" verification.
 
-### 3. Browser-Native Neural Evolution
-Agntic performs **Transfer Learning** directly in the user's browser using WebGL acceleration. This ensures data privacy and instant "Vibe-Check" verification—allowing users to test their model immediately after training.
+### 3. SOTA Data Auditing
+The system implements **Cosine Similarity analysis** (via `tf.matMul`) to detect and remove redundant or near-duplicate frames. This automated curation ensures high dataset variety and prevents overfitting, making small datasets remarkably effective.
 
 ---
 
 ## 🛠️ Tech Stack
 
 - **Framework**: [Next.js 15+](https://nextjs.org/) (App Router, Standalone Output)
-- **AI Intelligence**: [Google Gemini 3 Flash](https://ai.google.dev/gemini-api/docs)
-- **ML Engine**: [TensorFlow.js](https://www.tensorflow.org/js) (MobileNetV2 Feature Extractor)
+- **AI Core**: [Google Gemini 3 Flash](https://ai.google.dev/gemini-api/docs)
+- **Neural Engine**: [TensorFlow.js](https://www.tensorflow.org/js) (MobileNetV3 Feature Extractor)
 - **Cloud Infrastructure**: [Google Cloud Run](https://cloud.google.com/run)
-- **CI/CD**: [Google Cloud Build](https://cloud.google.com/build)
 - **Backend/DB**: [Firebase Firestore](https://firebase.google.com/docs/firestore) & [Firebase Storage](https://firebase.google.com/docs/storage)
+- **Media**: [FFmpeg (WASM)](https://ffmpeg.org/) & [Sharp](https://sharp.pixelplumbing.com/)
 
 ---
 
 ## 🚥 Getting Started
-
-### Prerequisites
-- Node.js 20+
-- A Google Cloud Project with Gemini API (Model Context Protocol enabled)
-- A Firebase project with Firestore and Storage enabled
 
 ### Local Installation
 1.  Clone the repository:
@@ -82,18 +82,15 @@ Agntic performs **Transfer Learning** directly in the user's browser using WebGL
     ```bash
     npm install
     ```
-3.  Configure Environment Variables:
-    Create a `.env.local` file:
+3.  Configure Environment Variables (`.env.local`):
     ```env
     GEMINI_API_KEY=your_key_here
     NEXT_PUBLIC_FIREBASE_API_KEY=...
-    NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN=...
     NEXT_PUBLIC_FIREBASE_PROJECT_ID=...
     NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET=...
-    NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID=...
-    NEXT_PUBLIC_FIREBASE_APP_ID=...
+    # ... other firebase vars
     ```
-4.  Run the development server:
+4.  Run development server:
     ```bash
     npm run dev
     ```
@@ -101,23 +98,11 @@ Agntic performs **Transfer Learning** directly in the user's browser using WebGL
 ---
 
 ## 🚢 Deployment
-
-Agntic is optimized for **Google Cloud Run** using a custom Dockerfile for production-grade Node.js stability.
-
-**Deploy using Cloud Build:**
+**Deploy to Cloud Run:**
 ```bash
 gcloud builds submit --config cloudbuild.yaml .
 ```
 
-**Resource Recommendations:**
-- CPU: 1 vCPU
-- Memory: 2 GiB (Minimum for FFmpeg/Gemini workloads)
-- Instance Type: CPU Boost Enabled
-
 ---
 
-## 📜 License
-Distributable under the MIT License. See `LICENSE` for more information.
-
----
 Built with ❤️ for the **Google Gemini 3 Hackathon** by **Dzakwan Alifi**.

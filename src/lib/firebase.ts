@@ -86,7 +86,11 @@ export async function listProjectsForUser(userId: string) {
     const snap = await getDocs(q);
     const projects: Project[] = [];
     snap.forEach(doc => projects.push({ id: doc.id, ...doc.data() } as Project));
-    return projects.sort((a, b) => ((b.updatedAt as string) || "").localeCompare((a.updatedAt as string) || ""));
+    return projects.sort((a, b) => {
+        const dateA = a.updatedAt ? (typeof a.updatedAt === 'string' ? a.updatedAt : (a.updatedAt as any).toISOString()) : "";
+        const dateB = b.updatedAt ? (typeof b.updatedAt === 'string' ? b.updatedAt : (b.updatedAt as any).toISOString()) : "";
+        return dateB.localeCompare(dateA);
+    });
 }
 
 export async function deleteProjectFromCloud(projectId: string) {

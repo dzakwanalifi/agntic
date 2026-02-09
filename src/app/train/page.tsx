@@ -206,7 +206,7 @@ export default function TrainStudio() {
         if (proj.hasModel && proj.modelUrl) {
             try {
                 const { loadModelFromCloud } = await import("@/lib/firebase");
-                const { deserializeModelFromCloud } = await import("@/lib/ml/serialization");
+                const { deserializeModelFromCloud } = await import("@/lib/ml/modelIO");
                 const { loadMobileNet } = await import("@/lib/ml/mobilenet");
 
                 addLog("SYSTEM", "Loading pre-trained brain from cloud...", "process");
@@ -684,7 +684,7 @@ export default function TrainStudio() {
             // Dynamically import ML modules (client-side only)
             const { initTensorFlow } = await import("@/lib/ml/tensorflow");
             const { loadMobileNet } = await import("@/lib/ml/mobilenet");
-            const { trainModel } = await import("@/lib/ml/training");
+            const { trainModel } = await import("@/lib/ml/trainer");
             const { saveToIndexedDB } = await import("@/lib/ml/modelIO");
 
             await initTensorFlow();
@@ -787,7 +787,7 @@ export default function TrainStudio() {
         addLog("DEPLOYER", "Orchestrating model deployment to Agntic Edge...", "process");
 
         try {
-            const { serializeModelForCloud } = await import("@/lib/ml/serialization");
+            const { serializeModelForCloud } = await import("@/lib/ml/modelIO");
             const serializedModel = await serializeModelForCloud(modelRef.current, modelClasses);
 
             const { saveModelToCloud } = await import("@/lib/firebase");
