@@ -206,7 +206,8 @@ export default function TrainStudio() {
         if (proj.hasModel && proj.modelUrl) {
             try {
                 const { loadModelFromCloud } = await import("@/lib/firebase");
-                const { deserializeModelFromCloud, loadMobileNet } = await import("@/lib/ml");
+                const { deserializeModelFromCloud } = await import("@/lib/ml/serialization");
+                const { loadMobileNet } = await import("@/lib/ml/mobilenet");
 
                 addLog("SYSTEM", "Loading pre-trained brain from cloud...", "process");
                 const modelArtifacts = await loadModelFromCloud(proj.modelUrl);
@@ -220,7 +221,7 @@ export default function TrainStudio() {
                 setModelClasses(mClasses);
 
                 // Initialize the inference engine globals
-                const { loadModelForInference } = await import("@/lib/ml");
+                const { loadModelForInference } = await import("@/lib/ml/inference");
                 await loadModelForInference(model, mClasses);
 
                 // Initialize MobileNet too
@@ -257,7 +258,7 @@ export default function TrainStudio() {
 
         try {
             // Delete associated model from IndexedDB
-            const { deleteFromIndexedDB } = await import("@/lib/ml"); // Assuming deleteFromIndexedDB is in @/lib/ml
+            const { deleteFromIndexedDB } = await import("@/lib/ml/modelIO");
             await deleteFromIndexedDB(`model-${modalProjectId}`).catch(() => { }); // Catch to prevent failure if model doesn't exist
         } catch (err) {
             console.error("Failed to delete model from IndexedDB:", err);
@@ -681,7 +682,10 @@ export default function TrainStudio() {
             addLog("ENGINEER", "Initializing TensorFlow.js...", "process");
 
             // Dynamically import ML modules (client-side only)
-            const { initTensorFlow, loadMobileNet, trainModel, saveToIndexedDB } = await import("@/lib/ml");
+            const { initTensorFlow } = await import("@/lib/ml/tensorflow");
+            const { loadMobileNet } = await import("@/lib/ml/mobilenet");
+            const { trainModel } = await import("@/lib/ml/training");
+            const { saveToIndexedDB } = await import("@/lib/ml/modelIO");
 
             await initTensorFlow();
             addLog("ENGINEER", "TensorFlow.js initialized with WebGL backend", "success");
@@ -783,7 +787,7 @@ export default function TrainStudio() {
         addLog("DEPLOYER", "Orchestrating model deployment to Agntic Edge...", "process");
 
         try {
-            const { serializeModelForCloud } = await import("@/lib/ml");
+            const { serializeModelForCloud } = await import("@/lib/ml/serialization");
             const serializedModel = await serializeModelForCloud(modelRef.current, modelClasses);
 
             const { saveModelToCloud } = await import("@/lib/firebase");
@@ -819,7 +823,7 @@ export default function TrainStudio() {
 
             addLog("INFERENCE", "Starting real-time inference...", "process");
 
-            const { loadModelForInference, runInferenceOnVideo } = await import("@/lib/ml");
+            const { loadModelForInference, runInferenceOnVideo } = await import("@/lib/ml/inference");
             await loadModelForInference(modelRef.current as LayersModel, modelClasses);
 
             isInferenceActiveRef.current = true;

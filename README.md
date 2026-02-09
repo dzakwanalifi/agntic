@@ -23,7 +23,23 @@ Agntic isn't a chatbot; it's a team of specialized AI agents working in a coordi
 
 ---
 
-## ✨ Key Technical Highlights
+## 📸 Product Showcase
+
+| Landing Page | Studio Dashboard |
+| :---: | :---: |
+| ![Landing](/screenshots/Landing.png) | ![Studio](/screenshots/Studio.png) |
+
+| Project Setup | Model Evaluation |
+| :---: | :---: |
+| ![Project](/screenshots/Project.png) | ![Eval](/screenshots/Eval.png) |
+
+| Inference Mode | Demo Showcase |
+| :---: | :---: |
+| ![Inference](/screenshots/Inference.png) | ![Demo](/screenshots/Demo.png) |
+
+---
+
+## 🚀 Key Technical Highlights
 
 ### 1. Agentic Grounding with Code Execution
 Unlike traditional object detectors, Agntic uses Gemini 3 Flash's **spatial grounding** capabilities to locate objects by time and coordinates ($[ymin, xmin, ymax, xmax]$). It then uses **automated code execution** to crop and normalize these images for training, ensuring zero manual labeling.

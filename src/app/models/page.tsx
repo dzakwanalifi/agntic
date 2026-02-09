@@ -48,7 +48,7 @@ export default function ModelsPage() {
     const loadModels = async () => {
         setIsLoading(true);
         try {
-            const { listModelsInIndexedDB } = await import("@/lib/ml");
+            const { listModelsInIndexedDB } = await import("@/lib/ml/modelIO");
             const modelList = await listModelsInIndexedDB();
             setModels(modelList);
         } catch (error) {
@@ -63,7 +63,7 @@ export default function ModelsPage() {
 
         setDeletingId(id);
         try {
-            const { deleteFromIndexedDB } = await import("@/lib/ml");
+            const { deleteFromIndexedDB } = await import("@/lib/ml/modelIO");
             await deleteFromIndexedDB(id);
             setModels(models.filter(m => m.id !== id));
         } catch (error) {
@@ -75,7 +75,7 @@ export default function ModelsPage() {
 
     const exportModel = async (id: string) => {
         try {
-            const { loadFromIndexedDB, exportModelAsFiles } = await import("@/lib/ml");
+            const { loadFromIndexedDB, exportModelAsFiles } = await import("@/lib/ml/modelIO");
             const result = await loadFromIndexedDB(id);
             if (result) {
                 await exportModelAsFiles(result.model, result.name, result.classes);

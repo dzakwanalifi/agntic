@@ -3,7 +3,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import { motion } from "framer-motion";
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, use } from "react";
 import styles from "../../page.module.css";
 import { GeistSans } from "geist/font/sans";
 import {
@@ -21,10 +21,12 @@ import {
     ArrowLeft
 } from "lucide-react";
 
-import { LayersModel } from "@tensorflow/tfjs";
+import type { LayersModel } from "@tensorflow/tfjs";
 
 export default function InferencePage({ params }: { params: Promise<{ id: string }> }) {
-    const [modelId, setModelId] = useState<string>("");
+    const unwrappedParams = use(params);
+    const modelId = unwrappedParams.id;
+    
     const [scrolled, setScrolled] = useState(false);
     const [isLoading, setIsLoading] = useState(true);
     const [isRunning, setIsRunning] = useState(false);
@@ -48,16 +50,11 @@ export default function InferencePage({ params }: { params: Promise<{ id: string
         return () => window.removeEventListener("scroll", handleScroll);
     }, []);
 
-    // Get model ID from params
-    useEffect(() => {
-        params.then(p => setModelId(p.id));
-    }, [params]);
-
     // Load model when modelId changes
     useEffect(() => {
         if (!modelId) return;
         loadModel();
-    }, [modelId, loadModel]);
+    }, [modelId]);
 
     // Cleanup
     useEffect(() => {
@@ -68,11 +65,15 @@ export default function InferencePage({ params }: { params: Promise<{ id: string
     }, []);
 
     const loadModel = useCallback(async () => {
+        if (!modelId) return;
         setIsLoading(true);
         setError(null);
 
         try {
-            const { loadFromIndexedDB, loadMobileNet, initTensorFlow, loadModelForInference } = await import("@/lib/ml");
+            const { initTensorFlow } = await import("@/lib/ml/tensorflow");
+            const { loadMobileNet } = await import("@/lib/ml/mobilenet");
+            const { loadFromIndexedDB } = await import("@/lib/ml/modelIO");
+            const { loadModelForInference } = await import("@/lib/ml/inference");
 
             await initTensorFlow();
             await loadMobileNet();
@@ -100,6 +101,11 @@ export default function InferencePage({ params }: { params: Promise<{ id: string
 
     const startCamera = async () => {
         try {
+            setIsCameraActive(true);
+            
+            // Wait a tick for React to render the video element
+            await new Promise(resolve => setTimeout(resolve, 100));
+
             const stream = await navigator.mediaDevices.getUserMedia({
                 video: { facingMode: "environment", width: 1280, height: 720 },
                 audio: false
@@ -107,13 +113,18 @@ export default function InferencePage({ params }: { params: Promise<{ id: string
 
             if (videoRef.current) {
                 videoRef.current.srcObject = stream;
-                await videoRef.current.play();
+                try {
+                    await videoRef.current.play();
+                } catch (playError) {
+                    console.error("Video play failed:", playError);
+                }
             }
 
             streamRef.current = stream;
-            setIsCameraActive(true);
-        } catch {
-            setError("Failed to access camera");
+        } catch (err) {
+            console.error("Camera access error:", err);
+            setError("Failed to access camera. Please ensure permissions are granted.");
+            setIsCameraActive(false);
         }
     };
 
@@ -129,11 +140,25 @@ export default function InferencePage({ params }: { params: Promise<{ id: string
     };
 
     const startInference = async () => {
-        if (!modelRef.current || !videoRef.current) return;
+        if (!modelRef.current || !videoRef.current) {
+            console.error("Model or Video not ready", { model: !!modelRef.current, video: !!videoRef.current });
+            return;
+        }
+
+        // Ensure video is playing and has data
+        if (videoRef.current.readyState < 2) {
+            await new Promise(resolve => {
+                const handler = () => {
+                    videoRef.current?.removeEventListener("canplay", handler);
+                    resolve(null);
+                };
+                videoRef.current?.addEventListener("canplay", handler);
+            });
+        }
 
         setIsRunning(true);
 
-        const { runInferenceOnVideo } = await import("@/lib/ml");
+        const { runInferenceOnVideo } = await import("@/lib/ml/inference");
 
         let lastTime = performance.now();
         let frameCount = 0;
@@ -160,7 +185,9 @@ export default function InferencePage({ params }: { params: Promise<{ id: string
                 // Skip frame on error
             }
 
-            inferenceLoopRef.current = requestAnimationFrame(runLoop);
+            if (isRunning) {
+                inferenceLoopRef.current = requestAnimationFrame(runLoop);
+            }
         };
 
         inferenceLoopRef.current = requestAnimationFrame(runLoop);
