@@ -42,6 +42,7 @@ export default function InferencePage({ params }: { params: Promise<{ id: string
     const streamRef = useRef<MediaStream | null>(null);
     const inferenceLoopRef = useRef<number | null>(null);
     const modelRef = useRef<LayersModel | null>(null);
+    const runningRef = useRef(false);
 
     // Handle scroll
     useEffect(() => {
@@ -157,6 +158,7 @@ export default function InferencePage({ params }: { params: Promise<{ id: string
         }
 
         setIsRunning(true);
+        runningRef.current = true;
 
         const { runInferenceOnVideo } = await import("@/lib/ml/inference");
 
@@ -164,7 +166,7 @@ export default function InferencePage({ params }: { params: Promise<{ id: string
         let frameCount = 0;
 
         const runLoop = async () => {
-            if (!videoRef.current || !isRunning) return;
+            if (!videoRef.current || !runningRef.current) return;
 
             try {
                 const result = await runInferenceOnVideo(videoRef.current);
@@ -185,7 +187,7 @@ export default function InferencePage({ params }: { params: Promise<{ id: string
                 // Skip frame on error
             }
 
-            if (isRunning) {
+            if (runningRef.current) {
                 inferenceLoopRef.current = requestAnimationFrame(runLoop);
             }
         };
@@ -194,6 +196,7 @@ export default function InferencePage({ params }: { params: Promise<{ id: string
     };
 
     const stopInference = () => {
+        runningRef.current = false;
         if (inferenceLoopRef.current) {
             cancelAnimationFrame(inferenceLoopRef.current);
             inferenceLoopRef.current = null;
